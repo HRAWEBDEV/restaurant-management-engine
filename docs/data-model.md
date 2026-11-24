@@ -258,7 +258,18 @@ most one default class per workspace at the database level. `insertTaxClassSchem
 `workspaceId` (resolved from the `x-workspace-id` header, never client input) along with
 `id` / `createdAt` / `updatedAt`; `updateTaxClassSchema` picks `{ name, rate, isDefault }` —
 default-flag transitions (swapping which class is default, reassigning after deleting the
-default) are service responsibilities, since the DB only caps the count.
+default) are service responsibilities, since the DB only caps the count. Served by
+`TaxClassesService` (`src/services/taxClassesService.ts`): `getTaxClasses` (oldest first),
+`getTaxClassById` (workspace-scoped), `createTaxClass` (the first class of a workspace is
+always the default; `isDefault: true` promotes the new class and demotes the previous default
+on the same transaction; name conflict → `ConflictError`), `updateTaxClass` (unsetting the
+default on the current default is rejected — promote another class instead, so the workspace
+never loses its default while classes remain), and `deleteTaxClass` (hard delete; deleting
+the default promotes the oldest remaining class with its own audit row). Every mutation
+writes its `tax_class` audit row on the same transaction. Mounted at
+`/api/v1/workspace/catalog/tax-classes...` (header-addressed workspace), permission-checked
+at `organizationWorkspace` level (`catalog:read`, `catalog:tax:create` / `:update` /
+`:delete`).
 
 ## Relationship summary
 
@@ -331,6 +342,10 @@ Enforcement status:
   `catalog:category:create` / `catalog:category:update` / `catalog:category:delete` at
   `organizationWorkspace` level — the first routes mounted after `workspaceRoleMiddleware`,
   addressed only through the `x-workspace-id` header.
+- The workspace-scoped tax class routes (`GET|POST /workspace/catalog/tax-classes`,
+  `PATCH|DELETE /workspace/catalog/tax-classes/{taxClassId}`) enforce `catalog:read` /
+  `catalog:tax:create` / `catalog:tax:update` / `catalog:tax:delete` at
+  `organizationWorkspace` level, addressed only through the `x-workspace-id` header.
 - The organization member routes are guarded by ownership rather than permission strings:
   `PATCH|DELETE /organizations/{id}/members/{memberId}` are owner-only and refuse self
   role-change/self-removal; `GET /organizations/{id}/members` is readable by members, with
@@ -540,8 +555,8 @@ convention, not debt to pay down.
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
 4. **Operational data is only starting to land.** `catalog_categories` and `tax_classes` are
-   the first workspace-scoped domain tables (categories served by `CatalogCategoriesService`
-   and mounted at `/api/v1/workspace/catalog/categories...`; tax classes have their schema and
-   migration only — service and routes are still to land). The remaining Phase 1 catalog
-   tables and later domains (floor, orders, kitchen, inventory) carry a `workspace_id` FK as
-   each phase lands (`docs/plan/`).
+   the first workspace-scoped domain tables, both served and mounted
+   (`CatalogCategoriesService` at `/api/v1/workspace/catalog/categories...`,
+   `TaxClassesService` at `/api/v1/workspace/catalog/tax-classes...`). The remaining Phase 1
+   catalog tables and later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
+   FK as each phase lands (`docs/plan/`).
