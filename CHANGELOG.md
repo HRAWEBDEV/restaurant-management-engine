@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.1.0...restaurant-manager-api-v0.2.0) (2026-11-30)
+
+
+### Features
+
+* **auth:** add user session list and revoke routes ([30d56db](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/30d56dba97f5b74c1c4d195af2fc8a0c37550b71))
+
+## Changelog
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
