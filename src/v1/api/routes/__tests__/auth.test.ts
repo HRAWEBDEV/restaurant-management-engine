@@ -4,6 +4,7 @@ import { describe, expect, it } from "bun:test";
 import { testDb } from "../../../../db/__tests__/helpers/db";
 import { organizationMembers } from "../../../../db/schemas/organizationMembers";
 import { workspaces } from "../../../../db/schemas/workspaces";
+import { session } from "../../../../../auth-schema";
 import { authRoutes } from "../auth";
 
 /**
@@ -67,6 +68,19 @@ async function signUpCookie(payload = signUpBody()) {
   });
   if (response.status !== 200) {
     throw new Error(`sign up failed with status ${response.status}`);
+  }
+  return cookieFrom(response);
+}
+
+/** Signs in and returns the session cookie for the new session. */
+async function signInCookie(email: string, password: string) {
+  const response = await app.request("/auth/sign-in/email", {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ email, password }),
+  });
+  if (response.status !== 200) {
+    throw new Error(`sign in failed with status ${response.status}`);
   }
   return cookieFrom(response);
 }
@@ -293,6 +307,229 @@ describe("POST /auth/change-password", () => {
     });
 
     expect(response.status).toBe(400);
+  });
+});
+
+describe("GET /auth/sessions", () => {
+  it("rejects a request without a session with 401", async () => {
+    const response = await app.request("/auth/sessions");
+
+    expect(response.status).toBe(401);
+    const body = await jsonBody<{ message?: string }>(response);
+    expect(typeof body.message).toBe("string");
+  });
+
+  it("lists the active sessions and marks the current one", async () => {
+    const credentials = signUpBody();
+    await signUpCookie(credentials);
+    const secondCookie = await signInCookie(
+      credentials.email,
+      credentials.password,
+    );
+
+    const response = await app.request("/auth/sessions", {
+      headers: { cookie: secondCookie },
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      sessions: Array<{
+        id: string;
+        createdAt: string;
+        expiresAt: string;
+        ipAddress: string | null;
+        userAgent: string | null;
+        isCurrent: boolean;
+      }>;
+    }>(response);
+    expect(body.sessions).toHaveLength(2);
+    // exactly one current session, and it is the second sign-in's
+    const current = body.sessions.filter((session) => session.isCurrent);
+    expect(current).toHaveLength(1);
+    expect(body.sessions.every((s) => typeof s.id === "string")).toBe(true);
+    expect(body.sessions.every((s) => typeof s.expiresAt === "string")).toBe(
+      true,
+    );
+  });
+
+  it("hides expired sessions from the list", async () => {
+    const credentials = signUpBody();
+    const firstCookie = await signUpCookie(credentials);
+    await signInCookie(credentials.email, credentials.password);
+
+    const before = await jsonBody<{
+      sessions: Array<{ id: string; isCurrent: boolean }>;
+    }>(
+      await app.request("/auth/sessions", {
+        headers: { cookie: firstCookie },
+      }),
+    );
+    const expiredId = before.sessions.find((session) => !session.isCurrent)?.id;
+    expect(expiredId).toBeDefined();
+
+    await testDb
+      .update(session)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(session.id, expiredId as string));
+
+    const after = await jsonBody<{ sessions: Array<{ id: string }> }>(
+      await app.request("/auth/sessions", {
+        headers: { cookie: firstCookie },
+      }),
+    );
+    expect(after.sessions).toHaveLength(1);
+    expect(
+      after.sessions.some((session) => session.id === expiredId),
+    ).toBe(false);
+  });
+});
+
+describe("POST /auth/sessions/revoke", () => {
+  it("rejects a request without a session with 401", async () => {
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ id: "does-not-exist" }),
+    });
+
+    expect(response.status).toBe(401);
+  });
+
+  it("rejects a body without an id with 400", async () => {
+    const cookie = await signUpCookie(signUpBody());
+
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({}),
+    });
+
+    expect(response.status).toBe(400);
+  });
+
+  it("returns 404 for an unknown session id", async () => {
+    const cookie = await signUpCookie(signUpBody());
+
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({ id: "does-not-exist" }),
+    });
+
+    expect(response.status).toBe(404);
+    const body = await jsonBody<{ message?: string }>(response);
+    expect(typeof body.message).toBe("string");
+  });
+
+  it("returns 404 for another user's session id", async () => {
+    const otherCookie = await signUpCookie(signUpBody());
+    const otherSessions = await jsonBody<{
+      sessions: Array<{ id: string }>;
+    }>(
+      await app.request("/auth/sessions", {
+        headers: { cookie: otherCookie },
+      }),
+    );
+    const otherSessionId = otherSessions.sessions[0]?.id;
+    expect(otherSessionId).toBeDefined();
+
+    const cookie = await signUpCookie(signUpBody());
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({ id: otherSessionId }),
+    });
+
+    expect(response.status).toBe(404);
+  });
+
+  it("revokes another session so its cookie stops working", async () => {
+    const credentials = signUpBody();
+    const firstCookie = await signUpCookie(credentials);
+    const secondCookie = await signInCookie(
+      credentials.email,
+      credentials.password,
+    );
+
+    const list = await jsonBody<{
+      sessions: Array<{ id: string; isCurrent: boolean }>;
+    }>(
+      await app.request("/auth/sessions", {
+        headers: { cookie: firstCookie },
+      }),
+    );
+    const targetId = list.sessions.find((session) => !session.isCurrent)?.id;
+    expect(targetId).toBeDefined();
+
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie: firstCookie },
+      body: JSON.stringify({ id: targetId }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{ success: boolean }>(response);
+    expect(body.success).toBe(true);
+
+    // the revoked session's cookie no longer authenticates
+    const revoked = await app.request("/auth/sessions", {
+      headers: { cookie: secondCookie },
+    });
+    expect(revoked.status).toBe(401);
+
+    // the revoking session still works
+    const survivor = await app.request("/auth/sessions", {
+      headers: { cookie: firstCookie },
+    });
+    expect(survivor.status).toBe(200);
+    const survivorBody = await jsonBody<{ sessions: Array<{ id: string }> }>(
+      survivor,
+    );
+    expect(survivorBody.sessions).toHaveLength(1);
+  });
+
+  it("revoking the current session signs the device out", async () => {
+    const credentials = signUpBody();
+    const cookie = await signUpCookie(credentials);
+
+    const list = await jsonBody<{ sessions: Array<{ id: string }> }>(
+      await app.request("/auth/sessions", { headers: { cookie } }),
+    );
+    const currentId = list.sessions[0]?.id;
+    expect(currentId).toBeDefined();
+
+    const response = await app.request("/auth/sessions/revoke", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({ id: currentId }),
+    });
+
+    expect(response.status).toBe(200);
+
+    const after = await app.request("/auth/sessions", {
+      headers: { cookie },
+    });
+    expect(after.status).toBe(401);
+  });
+});
+
+describe("advisory session model", () => {
+  it("never caps sessions: sign-in succeeds past any session count", async () => {
+    const credentials = signUpBody();
+    await signUpCookie(credentials);
+    // sign in well past the previously-discussed cap; every attempt must
+    // succeed — session limits are a UI-side advisory concern, not a
+    // server-side rejection
+    for (let i = 0; i < 6; i++) {
+      await signInCookie(credentials.email, credentials.password);
+    }
+
+    const list = await jsonBody<{ sessions: Array<{ id: string }> }>(
+      await app.request("/auth/sessions", {
+        headers: { cookie: await signInCookie(credentials.email, credentials.password) },
+      }),
+    );
+    expect(list.sessions).toHaveLength(8);
   });
 });
 

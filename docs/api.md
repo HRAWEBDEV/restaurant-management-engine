@@ -68,7 +68,15 @@ A mount only sees middlewares registered before it.
 | POST | `/auth/sign-in/email` | Sign in → `{ redirect, token, url?, user }`, session cookies set. |
 | POST | `/auth/sign-out` | Revoke the current session, clear cookies → `{ success }`. |
 | POST | `/auth/change-password` | Change password (requires current; revokes other sessions with `revokeOtherSessions`) → `{ token?, user }`. |
+| GET | `/auth/sessions` | The signed-in user's active (non-expired) sessions, one per signed-in device → `{ sessions: [{ id, createdAt, updatedAt, expiresAt, ipAddress, userAgent, isCurrent }] }`; `isCurrent` marks the calling device. The raw session token is never exposed. 401 when not signed in. |
+| POST | `/auth/sessions/revoke` | Revoke one of the caller's active sessions by id (`{ id }`) → 200 `{ success }`; revoking the current session signs this device out (cookie cleared). 404 when no active session with that id belongs to the caller; 401 when not signed in. |
 | POST | `/auth/account` | One-shot account setup: sign up, create the organization (caller as `owner`) and a default workspace (caller as workspace `admin`) → 201 `{ user, organization, workspace }`. |
+
+**Advisory session management.** There is no server-side cap on concurrent sessions: every
+sign-in (`POST /auth/sign-in/email`, `POST /auth/sign-up/email`, `POST /auth/account`) succeeds and
+creates a new session row. Device limits are a UI concern — the client lists sessions and warns at
+its own threshold, offering revocation via `POST /auth/sessions/revoke`. Users self-manage devices
+from any signed-in session; untouched sessions hard-expire 24h after their last refresh.
 
 ### Signed in (after `authMiddleware`)
 

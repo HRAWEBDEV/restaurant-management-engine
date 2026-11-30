@@ -69,6 +69,11 @@ after 5 minutes).
 `token` (unique, carried in the cookie), `expires_at`, `ip_address`, `user_agent`,
 `user_id → user.id` (`ON DELETE CASCADE`, indexed), plus timestamps.
 
+Session management is Better Auth-scoped: users list/revoke only their own active (non-expired)
+sessions through the auth routes. There is no server-side cap on concurrent sessions — device
+limits are advisory and enforced by the UI, never by sign-in rejection. Sessions listed over the
+API never expose the raw token — clients address sessions by id.
+
 ### `account`
 
 Credentials and OAuth links. Email/password users get one row with `provider_id = 'credential'`

@@ -11,6 +11,7 @@ import {
   createErrorResponse,
   errorResponseSchema,
 } from "../../utils/apiErrorResponse";
+import { NotFoundError } from "../../../utils/NotFoundError";
 import { StatusCodes } from "http-status-codes";
 import { auth } from "../../../auth";
 import { db } from "../../../db/connect";
@@ -375,6 +376,195 @@ authRoutes.openapi(changePasswordRoute, async (c) => {
           code: error.body?.code,
         }),
         status,
+      );
+    }
+
+    throw error;
+  }
+});
+
+/**
+ * Active auth session as seen by its owner. The raw session token is never
+ * exposed — clients address a session by its id.
+ */
+const authSessionSchema = z.object({
+  id: z.string().openapi({
+    example: "Wh0fDRL1FdLndBQeWy87hm2WcgHYYLGi",
+  }),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+  expiresAt: z.date(),
+  ipAddress: z.string().nullable(),
+  userAgent: z.string().nullable(),
+  isCurrent: z.boolean(),
+});
+
+const listSessionsResponseSchema = z.object({
+  sessions: z.array(authSessionSchema),
+});
+
+const listSessionsRoute = createRoute({
+  method: "get",
+  path: "/sessions",
+  tags: ["auth"],
+  summary: "List the signed in user's active sessions",
+  description:
+    "Returns the caller's non-expired sessions (one per signed-in device), marking the session that belongs to the current device.",
+  responses: {
+    200: {
+      description: "Active sessions",
+      content: {
+        "application/json": {
+          schema: listSessionsResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+authRoutes.openapi(listSessionsRoute, async (c) => {
+  try {
+    // Better Auth scopes both calls to the caller's session and filters
+    // expired sessions; a user can only ever list their own rows.
+    const [sessions, current] = await Promise.all([
+      auth.api.listSessions({ headers: c.req.raw.headers }),
+      auth.api.getSession({ headers: c.req.raw.headers }),
+    ]);
+
+    const currentToken = current?.session.token;
+    const dto = sessions.map((session) => ({
+      id: session.id,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      expiresAt: session.expiresAt,
+      ipAddress: session.ipAddress ?? null,
+      userAgent: session.userAgent ?? null,
+      isCurrent:
+        currentToken !== undefined && session.token === currentToken,
+    }));
+
+    return c.json({ sessions: dto }, 200);
+  } catch (error) {
+    if (isAPIError(error)) {
+      return c.json(
+        createErrorResponse({
+          message: error.body?.message ?? error.message,
+          code: error.body?.code,
+        }),
+        StatusCodes.UNAUTHORIZED,
+      );
+    }
+
+    throw error;
+  }
+});
+
+const revokeSessionBodySchema = z.object({
+  id: z.string().min(1).openapi({
+    example: "Wh0fDRL1FdLndBQeWy87hm2WcgHYYLGi",
+  }),
+});
+
+const revokeSessionResponseSchema = z.object({
+  success: z.boolean(),
+});
+
+const revokeSessionRoute = createRoute({
+  method: "post",
+  path: "/sessions/revoke",
+  tags: ["auth"],
+  summary: "Revoke one of the signed in user's sessions",
+  description:
+    "Removes an active session (signed-in device) identified by its id. Revoking the current session signs this device out.",
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: revokeSessionBodySchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Session revoked",
+      content: {
+        "application/json": {
+          schema: revokeSessionResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "No active session with this id belongs to the caller",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+authRoutes.openapi(revokeSessionRoute, async (c) => {
+  const { id } = c.req.valid("json");
+
+  try {
+    // Resolve the id against the caller's own active sessions so the raw
+    // token never leaves the server and foreign ids are rejected.
+    const sessions = await auth.api.listSessions({
+      headers: c.req.raw.headers,
+    });
+    const target = sessions.find((session) => session.id === id);
+    if (!target) {
+      // handle(c) renders the standard NOT_FOUND error response
+      return new NotFoundError("session not found").handle(c);
+    }
+
+    const { headers, response } = await auth.api.revokeSession({
+      body: { token: target.token },
+      headers: c.req.raw.headers,
+      returnHeaders: true,
+    });
+
+    // Revoking the current session clears its cookie.
+    for (const cookie of headers.getSetCookie()) {
+      c.header("Set-Cookie", cookie, { append: true });
+    }
+
+    return c.json({ success: response.status }, 200);
+  } catch (error) {
+    if (isAPIError(error)) {
+      return c.json(
+        createErrorResponse({
+          message: error.body?.message ?? error.message,
+          code: error.body?.code,
+        }),
+        StatusCodes.UNAUTHORIZED,
       );
     }
 

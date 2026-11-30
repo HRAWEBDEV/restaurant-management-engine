@@ -7,6 +7,7 @@ import * as authSchema from "../auth-schema";
 
 const SESSION_REFRESH_THRESHOLD_S = 60 * 5; // 5 minutes
 const SESSION_EXPIRE_S = 60 * 60 * 24;
+
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg", schema: authSchema }),
   emailAndPassword: {
@@ -28,6 +29,10 @@ export const auth = betterAuth({
   session: {
     expiresIn: SESSION_EXPIRE_S,
     updateAge: SESSION_REFRESH_THRESHOLD_S,
+    // Session listing is informational, not a sensitive operation: without
+    // freshAge 0, Better Auth's fresh-session middleware would reject the
+    // device list once a still-valid session outlives freshAge (24h).
+    freshAge: 0,
   },
   socialProviders: {
     // google: {

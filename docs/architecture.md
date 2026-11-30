@@ -92,7 +92,9 @@ drizzle.config.ts                drizzle-kit config: schema = src/db/schemas + a
 Order is load-bearing — a route mount only sees the middlewares registered before it:
 
 1. `GET /health` (public), `/doc` (OpenAPI document), `/doc/ui` (Swagger UI).
-2. `authRoutes` mounted (public: sign-up, sign-in, sign-out, change password, `POST /auth/account`).
+2. `authRoutes` mounted (public: sign-up, sign-in, sign-out, change password, session list/revoke,
+   `POST /auth/account`; the session routes resolve the caller through Better Auth's own session
+   middleware, like sign-out does).
 3. `use(authMiddleware)` — every mount after this requires a signed-in user.
 4. `organizationsRoutes`, `usersRoutes`, `workspacesRoutes`.
 5. `use(organizationMemberMiddleware)`, then the organization-scoped invitation routes (the
