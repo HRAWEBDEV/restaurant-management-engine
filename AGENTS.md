@@ -236,3 +236,20 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   2. Commit only after the user confirms the message (or approves an adjusted
      version). If the user dictates their own message, use it verbatim.
   3. Push only when the user explicitly says to push. Never push unprompted.
+
+### Commit messages (Conventional Commits for release-please)
+
+`.github/workflows/release-please.yml` parses every push to `main` to decide the version
+bump and generate `CHANGELOG.md`, so commit messages MUST follow Conventional Commits:
+
+- Format: `<type>(<scope>)?: <subject>` — subject lowercase, imperative, no trailing
+  period. Example: `feat(auth): add user session list and revoke routes`.
+- Release-affecting types: `feat:` → minor bump, `fix:` → patch bump (`perf:`/`revert:`
+  also get changelog sections). Anything else (`chore:`, `docs:`, `test:`, `style:`,
+  `ci:`, `refactor:`) does not cut a release on its own.
+- Breaking changes: use `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer → major bump.
+- Scope: the touched domain or module (`auth`, `catalog`, `workspaces`, `invitations`,
+  …) — optional but preferred.
+- A body with `-` bullets describing the notable changes is welcome; release-please
+  includes it in the changelog entry.
+- When drafting messages for the user, use this format by default.
