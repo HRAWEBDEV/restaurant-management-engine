@@ -465,6 +465,250 @@ describe("GET /workspaces/{id}/members", () => {
   });
 });
 
+describe("POST /workspaces/{id}/members", () => {
+  it("lets the organization owner add an organization member to the workspace and writes an audit row", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: owner.cookie },
+        body: JSON.stringify({ userId: memberUser.userId, role: "member" }),
+      },
+    );
+
+    expect(response.status).toBe(201);
+    const body = await jsonBody<{
+      member: {
+        id: string;
+        workspaceId: string;
+        role: string;
+        addedBy: string | null;
+      };
+    }>(response);
+    expect(body.member.workspaceId).toBe(workspace.id);
+    expect(body.member.role).toBe("member");
+    expect(body.member.addedBy).toBe(owner.userId);
+
+    const [row] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.id, body.member.id));
+    expect(row?.role).toBe("member");
+    expect(row?.organizationId).toBe(organization.id);
+
+    const [log] = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, body.member.id));
+    expect(log).toMatchObject({
+      organizationId: organization.id,
+      workspaceId: workspace.id,
+      actorUserId: owner.userId,
+      action: "created",
+      entityType: "workspace_member",
+      entityId: body.member.id,
+    });
+  });
+
+  it("defaults the role to member when none is given", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: owner.cookie },
+        body: JSON.stringify({ userId: memberUser.userId }),
+      },
+    );
+
+    expect(response.status).toBe(201);
+    const body = await jsonBody<{ member: { role: string } }>(response);
+    expect(body.member.role).toBe("member");
+  });
+
+  it("lets a workspace admin add a member even as a plain organization member", async () => {
+    const owner = await signUp();
+    const adminUser = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    const adminMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: adminUser.userId,
+      role: "member",
+    });
+    await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: adminMembership.id,
+      organizationId: organization.id,
+      role: "admin",
+    });
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: adminUser.cookie },
+        body: JSON.stringify({ userId: memberUser.userId }),
+      },
+    );
+
+    expect(response.status).toBe(201);
+    const body = await jsonBody<{ member: { addedBy: string } }>(response);
+    expect(body.member.addedBy).toBe(adminUser.userId);
+  });
+
+  it("rejects a plain workspace member with 403", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const targetUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+    await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: membership.id,
+      organizationId: organization.id,
+      role: "member",
+    });
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: targetUser.userId,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: memberUser.cookie },
+        body: JSON.stringify({ userId: targetUser.userId }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("reports a user who is not an organization member as 404", async () => {
+    const owner = await signUp();
+    const outsider = await signUp();
+    const { workspace } = await createOrganization(owner.cookie);
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: owner.cookie },
+        body: JSON.stringify({ userId: outsider.userId }),
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+
+  it("reports an already added member as 409", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+    await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: membership.id,
+      organizationId: organization.id,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: owner.cookie },
+        body: JSON.stringify({ userId: memberUser.userId }),
+      },
+    );
+
+    expect(response.status).toBe(409);
+    const body = await jsonBody<{ code?: string }>(response);
+    expect(body.code).toBe("CONFLICT");
+  });
+
+  it("reports a workspace outside the caller's organizations as 404", async () => {
+    const owner = await signUp();
+    const outsider = await signUp();
+    const { workspace } = await createOrganization(owner.cookie);
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie: outsider.cookie },
+        body: JSON.stringify({ userId: outsider.userId }),
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+
+  it("rejects invalid input with 400", async () => {
+    const { cookie } = await signUp();
+    const { workspace } = await createOrganization(cookie);
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members`,
+      {
+        method: "POST",
+        headers: { ...jsonHeaders(), cookie },
+        body: JSON.stringify({ userId: "" }),
+      },
+    );
+
+    expect(response.status).toBe(400);
+  });
+
+  it("rejects requests without a session with 401", async () => {
+    const response = await app.request(
+      "/api/v1/workspaces/44444444-4444-4444-8444-444444444444/members",
+      {
+        method: "POST",
+        headers: jsonHeaders(),
+        body: JSON.stringify({ userId: "user_1" }),
+      },
+    );
+
+    expect(response.status).toBe(401);
+    const body = await jsonBody<{ code?: string }>(response);
+    expect(body.code).toBe("NOT_SIGNED_IN");
+  });
+});
+
 describe("PATCH /workspaces/{id}/members/{memberId}", () => {
   it("lets the organization owner change a member's role and writes an audit row", async () => {
     const owner = await signUp();

@@ -269,6 +269,8 @@ class WorkspaceMembersService {
    * composite FK requires. The role defaults to plain `member`; `addedBy`
    * records the acting user, or stays null when the member joined without
    * being added by anyone. Callers must authorize the acting user first.
+   * The insert and a `workspace_member.created` activity row run on one
+   * transaction (the audit row is only written when `addedBy` is set).
    * Returns null when the workspace does not exist or the user is not a member
    * of its organization; the membership unique index is the concurrency
    * backstop, so an existing membership raises `ConflictError`. Accepts a
@@ -305,19 +307,45 @@ class WorkspaceMembersService {
       return { member: null };
     }
 
-    let member: WorkspaceMember | undefined;
+    // Snapshot label for the audit row; survives later user renames/deletes.
+    const actorUserId = props.addedBy ?? null;
+    const actorLabel = actorUserId
+      ? ((await new UsersService(this.db).getUserById({ id: actorUserId }))
+          .user?.name ?? "unknown user")
+      : null;
 
     try {
-      [member] = await this.db
-        .insert(workspaceMembers)
-        .values({
-          workspaceId: props.workspaceId,
-          organizationMemberId: organizationMembership.id,
-          organizationId: workspace.organizationId,
-          role: props.role ?? "member",
-          addedBy: props.addedBy ?? null,
-        })
-        .returning();
+      return await this.db.transaction(async (tx) => {
+        const [member] = await tx
+          .insert(workspaceMembers)
+          .values({
+            workspaceId: props.workspaceId,
+            organizationMemberId: organizationMembership.id,
+            organizationId: workspace.organizationId,
+            role: props.role ?? "member",
+            addedBy: props.addedBy ?? null,
+          })
+          .returning();
+
+        if (!member) {
+          throw new InternalError("workspace member insert returned no row");
+        }
+
+        // Written on the same transaction, so the audit row commits or rolls
+        // back together with the membership.
+        if (actorUserId && actorLabel) {
+          await new ActivityLogger(tx).recordChange(workspaceMemberActivity, {
+            organizationId: workspace.organizationId,
+            workspaceId: props.workspaceId,
+            actor: { userId: actorUserId, label: actorLabel },
+            action: "created",
+            entityId: member.id,
+            after: member,
+          });
+        }
+
+        return { member };
+      });
     } catch (error) {
       // `workspace_members_unique` is the only unique constraint on this
       // table; a violation means the user is already a member.
@@ -327,12 +355,6 @@ class WorkspaceMembersService {
 
       throw error;
     }
-
-    if (!member) {
-      throw new InternalError("workspace member insert returned no row");
-    }
-
-    return { member };
   }
 
   /**

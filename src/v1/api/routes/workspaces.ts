@@ -289,6 +289,85 @@ const getWorkspaceMembersRoute = createRoute({
   },
 });
 
+const addWorkspaceMemberBodySchema = z.object({
+  userId: z.string().min(1),
+  role: z.enum(workspaceRoles).optional(),
+});
+
+const addWorkspaceMemberRoute = createRoute({
+  method: "post",
+  path: "/{id}/members",
+  tags: ["workspaces"],
+  summary: "Add a member to a workspace",
+  description:
+    "Adds an organization member of the workspace's organization to the workspace with the given role (default member). Requires workspace:member:add — granted to workspace admins, with organization owners holding the workspace admin role implicitly. Requests outside the caller's organizations, or for a user who is not a member of the workspace's organization, are reported as not found; adding an existing workspace member is reported as a conflict.",
+  request: {
+    params: z.object({
+      id: z.uuid(),
+    }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: addWorkspaceMemberBodySchema,
+        },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "Workspace member added",
+      content: {
+        "application/json": {
+          schema: z.object({ member: selectWorkspaceMemberSchema }),
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "The caller can reach the workspace but their organization and workspace roles do not grant workspace:member:add",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description:
+        "Workspace not found, the caller is not a member of its organization, or the user to add is not a member of it",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description: "The user is already a member of the workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 const updateWorkspaceMemberRoleRoute = createRoute({
   method: "patch",
   path: "/{id}/members/{memberId}",
@@ -545,6 +624,56 @@ workspacesRoutes.openapi(getWorkspaceMembersRoute, async (c) => {
   );
 
   return c.json({ members }, StatusCodes.OK);
+});
+
+workspacesRoutes.openapi(addWorkspaceMemberRoute, async (c) => {
+  const user = getContextUser(c);
+  const { id } = c.req.valid("param");
+  const body = c.req.valid("json");
+
+  // Fetched up front so the organization and workspace membership roles are
+  // available for the permission check and a missing/non-member workspace
+  // fails before any write.
+  const { workspace, membership, workspaceMembership } =
+    await new WorkspacesService(db).getWorkspaceById({
+      id,
+      userId: user.id,
+    });
+
+  if (!workspace || !membership) {
+    throw new NotFoundError("workspace not found");
+  }
+
+  // The roles come from the membership rows, never from the request.
+  // Organization owners hold the workspace admin role implicitly, so the
+  // combined level lets both owners and workspace admins manage members.
+  const allowed = checkLevelPermissions({
+    level: "organizationWorkspace",
+    permission: "workspace:member:add",
+    organizationRole: membership.role,
+    workspaceRole: effectiveWorkspaceRole(membership, workspaceMembership),
+  });
+
+  if (!allowed) {
+    throw new ForbiddenError(
+      "you do not have permission to add workspace members",
+    );
+  }
+
+  // The added user comes from the request; the caller who added them comes
+  // from the session.
+  const { member } = await new WorkspaceMembersService(db).addWorkspaceMember({
+    workspaceId: id,
+    userId: body.userId,
+    role: body.role,
+    addedBy: user.id,
+  });
+
+  if (!member) {
+    throw new NotFoundError("user is not a member of this workspace's organization");
+  }
+
+  return c.json({ member }, StatusCodes.CREATED);
 });
 
 workspacesRoutes.openapi(updateWorkspaceMemberRoleRoute, async (c) => {

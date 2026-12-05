@@ -338,6 +338,8 @@ Enforcement status:
   members without the grant get 403.
 - `PATCH /workspaces/{id}` enforces `workspace:update` at `organizationWorkspace` level using both
   the caller's organization and workspace membership rows.
+- `POST /workspaces/{id}/members` enforces `workspace:member:add` at `organizationWorkspace` level
+  (workspace admin, with org owner holding workspace admin implicitly).
 - `PATCH|DELETE /workspaces/{id}/members/{memberId}` enforce `workspace:member:update` /
   `workspace:member:remove` at `organizationWorkspace` level; callers cannot target their own
   membership (403 otherwise).
