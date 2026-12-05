@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "bun:test";
 import { testDb } from "../../db/__tests__/helpers/db";
 import {
+  addOrganizationMember,
+  addWorkspaceMember,
   createTestOrganization,
   createTestUser,
   createTestWorkspace,
@@ -88,6 +90,81 @@ describe("WorkspacesService.getWorkspaces", () => {
       [first.id, second.id].sort(),
     );
     expect(ownItems[0]?.member.id).toBe(own.membership.id);
+  });
+
+  it("lists workspaces the owner has no workspace membership for", async () => {
+    const owner = await createTestUser(testDb);
+    const creator = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: creator.id,
+      role: "admin",
+      addedBy: owner.id,
+    });
+    const created = await createTestWorkspace(
+      testDb,
+      organization.id,
+      creator.id,
+    );
+
+    const { workspaces: list } = await workspacesService.getWorkspaces({
+      filters: { userId: owner.id },
+    });
+
+    expect(list.map((item) => item.workspace.id)).toEqual([created.id]);
+    expect(list[0]?.member.role).toBe("owner");
+  });
+
+  it("excludes workspaces of plain organization members without a workspace membership", async () => {
+    const owner = await createTestUser(testDb);
+    const plain = await createTestUser(testDb);
+    const { organization, membership } = await createTestOrganization(
+      testDb,
+      owner.id,
+    );
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: plain.id,
+      addedBy: owner.id,
+    });
+    await createTestWorkspace(testDb, organization.id, owner.id);
+
+    const { workspaces: list } = await workspacesService.getWorkspaces({
+      filters: { userId: plain.id },
+    });
+
+    expect(list).toHaveLength(0);
+    expect(membership.role).toBe("owner");
+  });
+
+  it("lists only the joined workspace for a non-owner workspace member", async () => {
+    const owner = await createTestUser(testDb);
+    const member = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const plainMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: member.id,
+      addedBy: owner.id,
+    });
+    const joined = await createTestWorkspace(testDb, organization.id, owner.id);
+    const hidden = await createTestWorkspace(testDb, organization.id, owner.id);
+    await addWorkspaceMember(testDb, {
+      workspaceId: joined.id,
+      organizationMemberId: plainMembership.id,
+      organizationId: organization.id,
+      role: "member",
+      addedBy: owner.id,
+    });
+
+    const { workspaces: list } = await workspacesService.getWorkspaces({
+      filters: { userId: member.id },
+    });
+
+    expect(list.map((item) => item.workspace.id)).toEqual([joined.id]);
+    expect(list[0]?.workspace.id).not.toBe(hidden.id);
+    expect(list[0]?.member.id).toBe(plainMembership.id);
+    expect(list[0]?.member.userId).toBe(member.id);
   });
 });
 

@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNotNull, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import slugify from "slugify";
 import type { DBExecutor } from "../db/connect";
@@ -136,17 +136,18 @@ class WorkspacesService {
   constructor(private readonly db: DBExecutor) {}
 
   /**
-   * Returns the workspaces the user has access to through their organization
-   * membership, newest first, joined with the workspace's organization and the
-   * user's organization membership row.
+   * Returns the workspaces the user can reach, newest first, joined with the
+   * workspace's organization and the user's organization membership row.
+   *
+   * Visibility mirrors the tenancy model: a workspace is listed when the user
+   * holds a workspace membership row for it, or when they are the owner of its
+   * organization (owners hold the workspace admin role implicitly on every
+   * workspace). Organization admins/members without a workspace membership see
+   * nothing.
    */
   async getWorkspaces(
     props: GetWorkspacesProps,
   ): Promise<GetWorkspacesResponse> {
-    const filterConditions: SQL[] = [
-      eq(organizationMembers.userId, props.filters.userId),
-    ];
-
     const result = await this.db
       .select({
         workspace: workspaces,
@@ -162,7 +163,19 @@ class WorkspacesService {
           eq(organizationMembers.userId, props.filters.userId),
         ),
       )
-      .where(and(...filterConditions))
+      .leftJoin(
+        workspaceMembers,
+        and(
+          eq(workspaceMembers.workspaceId, workspaces.id),
+          eq(workspaceMembers.organizationMemberId, organizationMembers.id),
+        ),
+      )
+      .where(
+        or(
+          isNotNull(workspaceMembers.id),
+          eq(organizationMembers.role, "owner"),
+        ),
+      )
       .orderBy(desc(workspaces.createdAt));
 
     return { workspaces: result };

@@ -93,7 +93,7 @@ from any signed-in session; untouched sessions hard-expire 24h after their last 
 | GET | `/users/info` | The session user's profile. |
 | PATCH | `/users/info` | Update name/firstName/lastName/username/image; username uniqueness → 409. |
 | PUT | `/users/image` | Multipart image (png/jpeg/webp ≤ 2 MB); replaces and deletes the previous image file. |
-| GET | `/workspaces` | Workspaces reachable through the caller's organization memberships, newest first, each joined with its organization and membership row. |
+| GET | `/workspaces` | Workspaces the caller can reach: those they hold a workspace membership for, plus every workspace of an organization they own; newest first, each joined with its organization and membership row. |
 | POST | `/workspaces` | Create a workspace in the body's organization (server-generated slug; creator becomes its workspace admin); requires `workspace:create` at organization level from the caller's membership row; 404 when the organization is unknown or not the caller's, writes a `workspace.created` audit row. |
 | GET | `/workspaces/{id}` | Workspace + its organization + the caller's organization membership row + workspace membership row (null when not a workspace member); 404 when not an organization member. |
 | PATCH | `/workspaces/{id}` | Update name/description; requires `workspace:update` checked at `organizationWorkspace` level (org owner or workspace admin); name change regenerates the slug. |

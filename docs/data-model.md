@@ -473,9 +473,10 @@ innerJoin(organizationMembers, and(
   eq(organizationMembers.userId, userId),
 ));
 
-// Workspaces the user can reach through organization membership (getWorkspaces)
-// and the workspace + both membership rows for one workspace (getWorkspaceById,
-// left join on workspace_members so non-members still resolve the workspace).
+// Workspaces the user can reach: a workspace membership row of their own, or
+// the owner role on the workspace's organization (getWorkspaces) and the
+// workspace + both membership rows for one workspace (getWorkspaceById, left
+// join on workspace_members so non-members still resolve the workspace).
 
 // Pending invitations addressed to the user's email
 eq(organizationInvitations.invitedUserEmail, user.email),

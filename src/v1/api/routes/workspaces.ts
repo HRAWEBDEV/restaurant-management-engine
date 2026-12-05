@@ -51,7 +51,7 @@ const getWorkspacesRoute = createRoute({
   tags: ["workspaces"],
   summary: "List the signed in user's workspaces",
   description:
-    "Returns the workspaces the session user can reach through their organization memberships, newest first, each joined with its organization and the user's organization membership row. The user id is taken from the session, never from the request.",
+    "Returns the workspaces the session user can reach — those they hold a workspace membership for, plus every workspace of an organization they own — newest first, each joined with its organization and the user's organization membership row. The user id is taken from the session, never from the request.",
   responses: {
     200: {
       description: "Workspaces the user can reach",
