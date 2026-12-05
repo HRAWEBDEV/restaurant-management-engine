@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.2.0...restaurant-manager-api-v0.3.0) (2026-12-05)
+
+
+### Features
+
+* **invitations:** add decline invitation endpoint ([b4a1bf8](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/b4a1bf81cfd378bb25c9fc60e5d3d9556ac24323))
+* **workspaces:** add POST /workspaces/{id}/members route ([9a4d437](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/9a4d437a73a52891990180cff7f97e3ea033d97b))
+
+
+### Bug Fixes
+
+* **workspaces:** list only workspaces the user can reach ([479abc6](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/479abc6c2f7b7d7e2102e82bbae3b1a56cbc6ae6))
+
 ## [0.2.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.1.0...restaurant-manager-api-v0.2.0) (2026-11-30)
 
 
