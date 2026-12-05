@@ -132,6 +132,23 @@ const acceptInviteResponseSchema = z.object({
 
 type AcceptInviteResponse = z.infer<typeof acceptInviteResponseSchema>;
 
+const declineInviteSchema = z.object({
+  organizationId: z.uuid(),
+  invitationId: z.uuid(),
+});
+
+type DeclineInviteInput = z.infer<typeof declineInviteSchema>;
+
+type DeclineInviteProps = DeclineInviteInput & {
+  declinedBy: string;
+};
+
+const declineInviteResponseSchema = z.object({
+  invitation: selectOrganizationInvitationSchema,
+});
+
+type DeclineInviteResponse = z.infer<typeof declineInviteResponseSchema>;
+
 const invitedByUser = alias(user, "invited_by_user");
 
 /**
@@ -589,6 +606,97 @@ class OrganizationInvitationsService {
   }
 
   /**
+   * Declines a pending invitation on behalf of the signed-in user, flipping it
+   * to the terminal `declined` status (rows are kept as history, never
+   * deleted). The decliner is set from the session by the route layer; no
+   * membership row is created.
+   *
+   * Verified-email matching, identical to `acceptInvite`: the invitation must
+   * be addressed to the decliner's account email (case-insensitive); anyone
+   * else is rejected with `ForbiddenError`. A missing invitation in the
+   * organization returns `null` (the route layer maps that to 404). Anything
+   * not pending raises `ConflictError`; stale pending rows are lazily expired
+   * first, so an expired invitation is rejected rather than declined.
+   * Declining frees the invitee's email for a new pending invitation. A
+   * `invitation.declined` activity row is written on the same transaction.
+   */
+  async declineInvite(
+    props: DeclineInviteProps,
+  ): Promise<DeclineInviteResponse | null> {
+    // Snapshot label for the audit row; survives later user renames/deletes.
+    const { user: invitee } = await new UsersService(this.db).getUserById({
+      id: props.declinedBy,
+    });
+    const actorLabel = invitee?.name ?? "unknown user";
+
+    return this.db.transaction(async (tx) => {
+      await this.expireStalePendingInvitations({
+        organizationId: props.organizationId,
+        invitationId: props.invitationId,
+        executor: tx,
+      });
+
+      const [invitation] = await tx
+        .select()
+        .from(organizationInvitations)
+        .where(
+          and(
+            eq(organizationInvitations.id, props.invitationId),
+            eq(organizationInvitations.organizationId, props.organizationId),
+          ),
+        )
+        .limit(1);
+
+      if (!invitation) {
+        return null;
+      }
+
+      // Verified-email matching: only the invited address may decline.
+      if (
+        !invitee ||
+        invitation.invitedUserEmail.toLowerCase() !==
+          invitee.email.toLowerCase()
+      ) {
+        throw new ForbiddenError("invitation is addressed to another user");
+      }
+
+      // Conditional update: only a still-pending row is declinable, so a
+      // concurrent accept, decline, or revoke surfaces as a conflict.
+      const [declined] = await tx
+        .update(organizationInvitations)
+        .set({ status: "declined" })
+        .where(
+          and(
+            eq(organizationInvitations.id, invitation.id),
+            eq(organizationInvitations.status, "pending"),
+          ),
+        )
+        .returning();
+
+      if (!declined) {
+        throw new ConflictError("only pending invitations can be declined");
+      }
+
+      // Written on the same transaction, so the audit row commits or rolls
+      // back together with the decline.
+      await new ActivityLogger(tx).recordChange(
+        organizationInvitationActivity,
+        {
+          organizationId: props.organizationId,
+          workspaceId: null,
+          actor: { userId: props.declinedBy, label: actorLabel },
+          action: "declined",
+          entityId: declined.id,
+          before: { ...declined, status: "pending" },
+          after: declined,
+        },
+      );
+
+      return { invitation: declined };
+    });
+  }
+
+  /**
    * Flips pending rows past `expires_at` to `expired` (lazy expiry). Scoped to
    * an organization, a single invitee address, and/or a single invitation id;
    * at least one scope is required. Runs on the caller's executor so it
@@ -645,6 +753,9 @@ export type {
   AcceptInviteInput,
   AcceptInviteProps,
   AcceptInviteResponse,
+  DeclineInviteInput,
+  DeclineInviteProps,
+  DeclineInviteResponse,
 };
 export {
   getOrganizationInvitationResponseSchema,
@@ -657,5 +768,7 @@ export {
   revokeInviteResponseSchema,
   acceptInviteSchema,
   acceptInviteResponseSchema,
+  declineInviteSchema,
+  declineInviteResponseSchema,
   OrganizationInvitationsService,
 };

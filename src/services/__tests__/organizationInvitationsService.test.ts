@@ -755,3 +755,242 @@ describe("OrganizationInvitationsService.acceptInvite", () => {
     expect(members).toHaveLength(1);
   });
 });
+
+describe("OrganizationInvitationsService.declineInvite", () => {
+  it("declines a pending invitation and writes a declined audit row", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    const { invitation } = (await invitationsService.declineInvite({
+      organizationId: organization.id,
+      invitationId: sent.id,
+      declinedBy: invitee.id,
+    }))!;
+
+    expect(invitation.id).toBe(sent.id);
+    expect(invitation.status).toBe("declined");
+
+    const [log] = await testDb
+      .select()
+      .from(activityLogs)
+      .where(
+        and(
+          eq(activityLogs.entityId, invitation.id),
+          eq(activityLogs.action, "declined"),
+        ),
+      );
+
+    expect(log?.entityType).toBe("organization_invitation");
+    expect(log?.actorUserId).toBe(invitee.id);
+    // The summary names the stored (lowercased) invitee address.
+    expect(log?.summary).toContain(invitation.invitedUserEmail);
+    expect(log?.changes).toMatchObject({
+      status: { from: "pending", to: "declined" },
+    });
+  });
+
+  it("creates no membership row", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    await invitationsService.declineInvite({
+      organizationId: organization.id,
+      invitationId: sent.id,
+      declinedBy: invitee.id,
+    });
+
+    const { members } = await new OrganizationMembersService(
+      testDb,
+    ).getOrganizationMembers({
+      filters: { organizationId: organization.id, userId: invitee.id },
+    });
+
+    expect(members).toHaveLength(0);
+  });
+
+  it("matches the invitee email case-insensitively", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    // Sent with different casing than the stored account email; declining
+    // must still match.
+    const [sent] = await testDb
+      .insert(organizationInvitations)
+      .values({
+        organizationId: organization.id,
+        invitedBy: owner.id,
+        invitedUserEmail: invitee.email.toUpperCase(),
+        expiresAt: new Date(Date.now() + 1000),
+      })
+      .returning();
+
+    const { invitation } = (await invitationsService.declineInvite({
+      organizationId: organization.id,
+      invitationId: sent?.id ?? randomUUID(),
+      declinedBy: invitee.id,
+    }))!;
+
+    expect(invitation.status).toBe("declined");
+  });
+
+  it("raises ForbiddenError when the invitation is addressed to another email", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const someoneElse = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: "addressed@example.com",
+    });
+
+    await expect(
+      invitationsService.declineInvite({
+        organizationId: organization.id,
+        invitationId: sent.id,
+        declinedBy: someoneElse.id,
+      }),
+    ).rejects.toMatchObject({ name: "ForbiddenError" });
+
+    const [unchanged] = await testDb
+      .select()
+      .from(organizationInvitations)
+      .where(eq(organizationInvitations.id, sent.id));
+
+    expect(unchanged?.status).toBe("pending");
+  });
+
+  it("returns null for an invitation outside the organization or unknown", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const otherOwner = await createTestUser(testDb);
+    const { organization: otherOrganization } = await createTestOrganization(
+      testDb,
+      otherOwner.id,
+    );
+    const invitee = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: otherOrganization.id,
+      invitedBy: otherOwner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    expect(
+      await invitationsService.declineInvite({
+        organizationId: organization.id,
+        invitationId: sent.id,
+        declinedBy: invitee.id,
+      }),
+    ).toBeNull();
+
+    expect(
+      await invitationsService.declineInvite({
+        organizationId: organization.id,
+        invitationId: randomUUID(),
+        declinedBy: invitee.id,
+      }),
+    ).toBeNull();
+  });
+
+  it("raises ConflictError when the invitation is not pending anymore", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    await invitationsService.revokeInvite({
+      organizationId: organization.id,
+      invitationId: sent.id,
+      revokedBy: owner.id,
+    });
+
+    await expect(
+      invitationsService.declineInvite({
+        organizationId: organization.id,
+        invitationId: sent.id,
+        declinedBy: invitee.id,
+      }),
+    ).rejects.toMatchObject({ name: "ConflictError" });
+  });
+
+  it("raises ConflictError for a stale pending invitation instead of declining it", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    const [stale] = await testDb
+      .insert(organizationInvitations)
+      .values({
+        organizationId: organization.id,
+        invitedBy: owner.id,
+        invitedUserEmail: invitee.email,
+        expiresAt: new Date(Date.now() - 1000),
+      })
+      .returning();
+
+    await expect(
+      invitationsService.declineInvite({
+        organizationId: organization.id,
+        invitationId: stale?.id ?? randomUUID(),
+        declinedBy: invitee.id,
+      }),
+    ).rejects.toMatchObject({ name: "ConflictError" });
+
+    // The failed decline rolls back whole: the lazy expiry inside the
+    // transaction is reverted too, so the row stays pending.
+    const [staleRow] = await testDb
+      .select()
+      .from(organizationInvitations)
+      .where(eq(organizationInvitations.id, stale?.id ?? randomUUID()));
+
+    expect(staleRow?.status).toBe("pending");
+  });
+
+  it("frees the email for a new pending invitation after declining", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const invitee = await createTestUser(testDb);
+
+    const { invitation: sent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    await invitationsService.declineInvite({
+      organizationId: organization.id,
+      invitationId: sent.id,
+      declinedBy: invitee.id,
+    });
+
+    const { invitation: resent } = await invitationsService.sendInvite({
+      organizationId: organization.id,
+      invitedBy: owner.id,
+      invitedUserEmail: invitee.email,
+    });
+
+    expect(resent.status).toBe("pending");
+    expect(resent.id).not.toBe(sent.id);
+  });
+});

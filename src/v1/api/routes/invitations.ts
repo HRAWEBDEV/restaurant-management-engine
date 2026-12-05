@@ -3,6 +3,7 @@ import { StatusCodes } from "http-status-codes";
 import { db } from "../../../db/connect";
 import {
   acceptInviteResponseSchema,
+  declineInviteResponseSchema,
   getOrganizationInvitationsResponseSchema,
   OrganizationInvitationsService,
   revokeInviteResponseSchema,
@@ -334,6 +335,72 @@ const acceptInviteRoute = createRoute({
   },
 });
 
+const declineInviteRoute = createRoute({
+  method: "post",
+  path: "/organizations/{organizationId}/invitations/{invitationId}/decline",
+  tags: ["invitations"],
+  summary: "Decline an invitation addressed to the signed in user",
+  description:
+    "Declines a pending invitation addressed to the session user's email (matched case-insensitively): flips the invitation to the terminal declined status in one transaction; no membership is created. The invitee is usually not a member of the organization yet, so no x-organization-id header is required — the email match is what authorizes the caller, and anyone else is rejected as forbidden. An invitation that is not pending — including one that lazily expired — is rejected as a conflict. An invitation of another organization is indistinguishable from a missing one and reported as not found. Declining frees the invitee's email for a new pending invitation. Both ids come from the invitee's inbox (GET /invitations).",
+  request: {
+    params: z.object({
+      organizationId: z.uuid(),
+      invitationId: z.uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Invitation declined",
+      content: {
+        "application/json": {
+          schema: declineInviteResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description: "The invitation is addressed to another email",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description:
+        "No invitation with that id in that organization",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description: "The invitation is not pending anymore",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 invitationsRoutes.openapi(getMyInvitationsRoute, async (c) => {
   const user = getContextUser(c);
   const { status } = c.req.valid("query");
@@ -356,6 +423,24 @@ invitationsRoutes.openapi(acceptInviteRoute, async (c) => {
     invitationId,
     // Always from the session; never from the request body.
     acceptedBy: user.id,
+  });
+
+  if (!result) {
+    throw new NotFoundError("invitation not found");
+  }
+
+  return c.json(result, StatusCodes.OK);
+});
+
+invitationsRoutes.openapi(declineInviteRoute, async (c) => {
+  const { organizationId, invitationId } = c.req.valid("param");
+  const user = getContextUser(c);
+
+  const result = await new OrganizationInvitationsService(db).declineInvite({
+    organizationId,
+    invitationId,
+    // Always from the session; never from the request body.
+    declinedBy: user.id,
   });
 
   if (!result) {

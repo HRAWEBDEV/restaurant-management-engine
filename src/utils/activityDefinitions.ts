@@ -46,7 +46,7 @@ const workspaceActivity = defineActivity<Workspace>()({
  */
 const organizationInvitationActivity = defineActivity<OrganizationInvitation>()({
   entityType: "organization_invitation",
-  actions: ["created", "accepted", "updated", "revoked"],
+  actions: ["created", "accepted", "declined", "updated", "revoked"],
   diff: ["invitedUserEmail", "status", "expiresAt"],
   summarize: ({ action, actor, before, after }) => {
     const email = after?.invitedUserEmail ?? before?.invitedUserEmail;

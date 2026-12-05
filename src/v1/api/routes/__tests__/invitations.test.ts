@@ -132,6 +132,22 @@ async function acceptInvite(
   );
 }
 
+/**
+ * Declines an invitation through the api as the signed in user. No tenant
+ * header: the invitee is usually not a member yet, the ids come from their
+ * inbox.
+ */
+async function declineInvite(
+  cookie: string,
+  organizationId: string,
+  invitationId: string,
+) {
+  return app.request(
+    `/api/v1/organizations/${organizationId}/invitations/${invitationId}/decline`,
+    { method: "POST", headers: { ...jsonHeaders(), cookie } },
+  );
+}
+
 /** Creates a pending invitation and returns its row from the response. */
 async function createPendingInvitation(
   cookie: string,
@@ -161,6 +177,10 @@ describe("authentication guard", () => {
       ),
       app.request(
         "/api/v1/organizations/f47ac10b-58cc-4372-a567-0e02b2c3d479/invitations/f47ac10b-58cc-4372-a567-0e02b2c3d479/accept",
+        { method: "POST", headers: jsonHeaders() },
+      ),
+      app.request(
+        "/api/v1/organizations/f47ac10b-58cc-4372-a567-0e02b2c3d479/invitations/f47ac10b-58cc-4372-a567-0e02b2c3d479/decline",
         { method: "POST", headers: jsonHeaders() },
       ),
     ]);
@@ -607,6 +627,141 @@ describe("POST /organizations/{organizationId}/invitations/{invitationId}/accept
     await revokeInvite(owner.cookie, organizationId, invitation.id);
 
     const response = await acceptInvite(
+      invitee.cookie,
+      organizationId,
+      invitation.id,
+    );
+
+    expect(response.status).toBe(409);
+    const body = await jsonBody<{ message?: string }>(response);
+    expect(body.message).toContain("only pending invitations");
+  });
+});
+
+describe("POST /organizations/{organizationId}/invitations/{invitationId}/decline", () => {
+  it("declines a pending invitation addressed to the session user without creating a membership", async () => {
+    const owner = await signUp();
+    const invitee = await signUp();
+    const {
+      organization: { id: organizationId },
+    } = await createOrganization(owner.cookie);
+    const { invitation } = await createPendingInvitation(
+      owner.cookie,
+      organizationId,
+      // Different casing than stored: matching is case-insensitive.
+      invitee.email.toUpperCase(),
+    );
+
+    const response = await declineInvite(
+      invitee.cookie,
+      organizationId,
+      invitation.id,
+    );
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      invitation: { id: string; status: string; acceptedAt: string | null };
+    }>(response);
+    expect(body.invitation.id).toBe(invitation.id);
+    expect(body.invitation.status).toBe("declined");
+    expect(body.invitation.acceptedAt).toBeNull();
+
+    // The declined invitation left the invitee's pending inbox.
+    const inbox = await app.request("/api/v1/invitations?status=pending", {
+      headers: { cookie: invitee.cookie },
+    });
+    const inboxBody = await jsonBody<{ invitations: unknown[] }>(inbox);
+    expect(inboxBody.invitations).toHaveLength(0);
+
+    // Declining frees the invitee's email: a new pending invitation succeeds.
+    const reInvite = await sendInvite(
+      owner.cookie,
+      organizationId,
+      invitee.email,
+    );
+    expect(reInvite.status).toBe(201);
+  });
+
+  it("rejects an invitation addressed to another email with 403", async () => {
+    const owner = await signUp();
+    const someoneElse = await signUp();
+    const {
+      organization: { id: organizationId },
+    } = await createOrganization(owner.cookie);
+    const { invitation } = await createPendingInvitation(
+      owner.cookie,
+      organizationId,
+      "addressed@example.com",
+    );
+
+    const response = await declineInvite(
+      someoneElse.cookie,
+      organizationId,
+      invitation.id,
+    );
+
+    expect(response.status).toBe(403);
+    const body = await jsonBody<{ message?: string }>(response);
+    expect(body.message).toContain("addressed");
+  });
+
+  it("reports an unknown invitation id as 404", async () => {
+    const owner = await signUp();
+    const invitee = await signUp();
+    const {
+      organization: { id: organizationId },
+    } = await createOrganization(owner.cookie);
+
+    const response = await declineInvite(
+      invitee.cookie,
+      organizationId,
+      "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    );
+
+    expect(response.status).toBe(404);
+    const body = await jsonBody<{ message?: string }>(response);
+    expect(body.message).toContain("not found");
+  });
+
+  it("reports an invitation of another organization as 404", async () => {
+    const owner = await signUp();
+    const otherOwner = await signUp();
+    const invitee = await signUp();
+    const {
+      organization: { id: organizationId },
+    } = await createOrganization(owner.cookie);
+    const {
+      organization: { id: otherOrganizationId },
+    } = await createOrganization(otherOwner.cookie);
+    const { invitation } = await createPendingInvitation(
+      otherOwner.cookie,
+      otherOrganizationId,
+      invitee.email,
+    );
+
+    const response = await declineInvite(
+      invitee.cookie,
+      organizationId,
+      invitation.id,
+    );
+
+    expect(response.status).toBe(404);
+  });
+
+  it("rejects declining an invitation that is not pending anymore with 409", async () => {
+    const owner = await signUp();
+    const invitee = await signUp();
+    const {
+      organization: { id: organizationId },
+    } = await createOrganization(owner.cookie);
+    const { invitation } = await createPendingInvitation(
+      owner.cookie,
+      organizationId,
+      invitee.email,
+    );
+    await revokeInvite(owner.cookie, organizationId, invitation.id);
+
+    const response = await declineInvite(
       invitee.cookie,
       organizationId,
       invitation.id,
