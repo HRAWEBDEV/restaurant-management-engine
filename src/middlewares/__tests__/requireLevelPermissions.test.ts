@@ -5,6 +5,7 @@ import { ForbiddenError } from "../../utils/ForbiddenError";
 import { organizationMemberMiddleware } from "../organizationMemberMiddleware";
 import { workspaceRoleMiddleware } from "../workspaceRoleMiddleware";
 import { requireLevelPermissions } from "../requireLevelPermissions";
+import { workspacePermissions } from "../../utils/roles-permissions/workspacePermissions";
 import { testDb } from "../../db/__tests__/helpers/db";
 import {
   addOrganizationMember,
@@ -20,6 +21,13 @@ import {
  * production mounts them. authMiddleware is replaced by a stub that seeds
  * the user context directly, since the chain only consumes the user id.
  */
+
+// a workspace-level permission derived from the grant data itself, so these
+// tests keep passing when the grants are tuned
+const workspacePermission = workspacePermissions.admin[0];
+if (!workspacePermission) {
+  throw new Error("workspace admin grants must not be empty for these tests");
+}
 
 function buildApp(
   userId: string,
@@ -66,7 +74,7 @@ describe("requireLevelPermissions", () => {
       organizationId: organization.id,
       role: "admin",
     });
-    const app = buildApp(admin.id, "workspace", "catalog:manage");
+    const app = buildApp(admin.id, "workspace", workspacePermission);
 
     const response = await app.request("/gated", {
       headers: {
@@ -98,7 +106,7 @@ describe("requireLevelPermissions", () => {
       organizationId: organization.id,
       role: "member",
     });
-    const app = buildApp(member.id, "workspace", "catalog:manage");
+    const app = buildApp(member.id, "workspace", workspacePermission);
 
     const response = await app.request("/gated", {
       headers: {
@@ -110,7 +118,7 @@ describe("requireLevelPermissions", () => {
     expect(response.status).toBe(403);
     const body = (await response.json()) as { code: string; message: string };
     expect(body.code).toBe("FORBIDDEN");
-    expect(body.message).toBe("missing permission: catalog:manage");
+    expect(body.message).toBe(`missing permission: ${workspacePermission}`);
   });
 
   it("allows the organization owner to pass an organization-level check", async () => {
@@ -169,7 +177,7 @@ describe("requireLevelPermissions", () => {
       organization.id,
       owner.id,
     );
-    const app = buildApp(owner.id, "workspace", "catalog:manage");
+    const app = buildApp(owner.id, "workspace", workspacePermission);
 
     const response = await app.request("/gated", {
       headers: {

@@ -56,7 +56,11 @@ Tests that touch the database never run against the development database. `bun r
 The harness in `src/db/__tests__/helpers/db.ts` exports the ready-to-use drizzle executor (`testDb`,
 pool max 5) plus `truncateAllTables()` / `closeTestDb()`. Test data factories (`createTestUser`,
 `createTestOrganization`, `createTestWorkspace`, `addOrganizationMember`, `addWorkspaceMember`)
-live in `src/db/__tests__/helpers/factories.ts`.
+live in `src/db/__tests__/helpers/factories.ts`, along with the one-call tenancy bundles:
+`createTenant` (DB rows only, for service tests) and `createTenantWithSession` (signs the owner up
+through the api, creates organization + default workspace via `POST /organizations/account`, and
+returns the persisted rows plus the session cookie — use it to arrange an authenticated
+workspace-scoped request).
 
 Code that uses the shared `db` instance (route handlers, Better Auth, middlewares) is pointed at
 the test database by `src/db/__tests__/helpers/envPreload.ts`, which `bun test` loads via

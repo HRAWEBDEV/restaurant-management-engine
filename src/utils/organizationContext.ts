@@ -59,10 +59,32 @@ function getContextOrganizationMember(
   return member;
 }
 
+/**
+ * Guard for routes that carry an organization id path param: the param must
+ * match the organization the tenant header resolved, so the URL can never
+ * disagree with the authorized organization. MUST run after
+ * organizationMemberMiddleware (reads the membership row it put on the
+ * context) — throws ForbiddenError on mismatch.
+ */
+function verifyOrganizationIdParam(
+  c: Context<{
+    Variables: AuthContext;
+  }>,
+  organizationId: string,
+) {
+  const member = getContextOrganizationMember(c);
+  if (member.organizationId !== organizationId) {
+    throw new ForbiddenError(
+      "organization id in the path does not match the active organization",
+    );
+  }
+}
+
 export {
   ORGANIZATION_ID_HEADER,
   organizationIdHeaderSchema,
   getOrganizationIdHeader,
   setContextOrganizationMember,
   getContextOrganizationMember,
+  verifyOrganizationIdParam,
 };

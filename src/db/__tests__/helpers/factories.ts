@@ -2,9 +2,12 @@ import { nanoid } from "nanoid";
 import { and, eq } from "drizzle-orm";
 import { user } from "../../../../auth-schema";
 import { organizationMembers } from "../../schemas/organizationMembers";
+import { organizations } from "../../schemas/organizations";
 import { workspaceMembers } from "../../schemas/workspaceMembers";
+import { workspaces } from "../../schemas/workspaces";
 import { OrganizationsService } from "../../../services/organizationsService";
 import { WorkspacesService } from "../../../services/workspacesService";
+import { apiV1Routes } from "../../../v1/api/index";
 import type { TestDb } from "./db";
 
 /**
@@ -160,9 +163,185 @@ async function addWorkspaceMember(
   return member;
 }
 
+type TenantProps = {
+  organizationName?: string;
+  workspaceName?: string;
+};
+
+/** The user fields tests rely on; both bundles satisfy this shape. */
+type TenantUser = {
+  id: string;
+  email: string;
+  name: string;
+};
+
+type TenantBundle = {
+  user: TenantUser;
+  organization: typeof organizations.$inferSelect;
+  organizationMember: typeof organizationMembers.$inferSelect;
+  workspace: typeof workspaces.$inferSelect;
+  workspaceMember: typeof workspaceMembers.$inferSelect;
+};
+
+/**
+ * One-call tenancy bundle for service-level tests: a user who owns an
+ * organization with one default workspace, plus every membership row in
+ * between. Extra members are composed with addOrganizationMember /
+ * addWorkspaceMember on top of the returned rows.
+ */
+async function createTenant(
+  db: TestDb,
+  props: TenantProps = {},
+): Promise<TenantBundle> {
+  const user = await createTestUser(db);
+  const { organization, membership } = await createTestOrganization(
+    db,
+    user.id,
+    { name: props.organizationName },
+  );
+  const workspace = await createTestWorkspace(
+    db,
+    organization.id,
+    user.id,
+    { name: props.workspaceName },
+  );
+
+  const [workspaceMember] = await db
+    .select()
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.workspaceId, workspace.id));
+
+  if (!workspaceMember) {
+    throw new Error("workspace membership was not created");
+  }
+
+  return {
+    user,
+    organization,
+    organizationMember: membership,
+    workspace,
+    workspaceMember,
+  };
+}
+
+/** Collects Set-Cookie pairs into a Cookie header for the next request. */
+function cookieFrom(response: Response): string {
+  return response.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+}
+
+type TenantSessionBundle = TenantBundle & {
+  /** Cookie header value of the owner's signed-in session. */
+  cookie: string;
+};
+
+/**
+ * One-call tenancy bundle with a live session, for route-level tests: signs
+ * the owner up through the api (real Better Auth session cookies), creates
+ * the organization + default workspace through
+ * POST /organizations/account, then reads the persisted rows back.
+ */
+async function createTenantWithSession(
+  db: TestDb,
+  props: TenantProps = {},
+): Promise<TenantSessionBundle> {
+  const id = nanoid(12).replaceAll("-", "").toLowerCase();
+  const signUpResponse = await apiV1Routes.request("/api/v1/auth/sign-up/email", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: `Test User ${id}`,
+      email: `${id}@example.com`,
+      password: "supersecret",
+      username: `user_${id}`,
+      firstName: "Test",
+      lastName: "User",
+    }),
+  });
+  if (signUpResponse.status !== 200) {
+    throw new Error(`sign up failed with status ${signUpResponse.status}`);
+  }
+  const signUp = (await signUpResponse.json()) as {
+    user: { id: string; email: string; name: string };
+  };
+  const cookie = cookieFrom(signUpResponse);
+
+  const accountResponse = await apiV1Routes.request(
+    "/api/v1/organizations/account",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie,
+      },
+      body: JSON.stringify({
+        organization: {
+          name: props.organizationName ?? `Acme ${nanoid(8)}`,
+        },
+      }),
+    },
+  );
+  if (accountResponse.status !== 201) {
+    throw new Error(
+      `organization account creation failed with status ${accountResponse.status}`,
+    );
+  }
+  const account = (await accountResponse.json()) as {
+    organization: { id: string };
+    workspace: { id: string };
+  };
+
+  const [organization] = await db
+    .select()
+    .from(organizations)
+    .where(eq(organizations.id, account.organization.id));
+  if (!organization) {
+    throw new Error("organization row was not found after creation");
+  }
+  const [workspace] = await db
+    .select()
+    .from(workspaces)
+    .where(eq(workspaces.id, account.workspace.id));
+  if (!workspace) {
+    throw new Error("workspace row was not found after creation");
+  }
+  const [organizationMember] = await db
+    .select()
+    .from(organizationMembers)
+    .where(
+      and(
+        eq(organizationMembers.organizationId, organization.id),
+        eq(organizationMembers.userId, signUp.user.id),
+      ),
+    );
+  if (!organizationMember) {
+    throw new Error("organization membership was not created");
+  }
+  const [workspaceMember] = await db
+    .select()
+    .from(workspaceMembers)
+    .where(eq(workspaceMembers.workspaceId, workspace.id));
+  if (!workspaceMember) {
+    throw new Error("workspace membership was not created");
+  }
+
+  return {
+    user: signUp.user,
+    organization,
+    organizationMember,
+    workspace,
+    workspaceMember,
+    cookie,
+  };
+}
+
 export {
   addOrganizationMember,
   addWorkspaceMember,
+  createTenant,
+  createTenantWithSession,
   createTestOrganization,
   createTestUser,
   createTestWorkspace,

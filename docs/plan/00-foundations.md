@@ -1,6 +1,8 @@
 # Phase 0 — Foundations Hardening
 
-Status: **ready to start** · Depends on: nothing · Milestone: **M1 — hardened platform**
+Status: **in progress** (mount zones, handler context helpers, the domain permission
+catalog, and test factories shipped; events, workspace settings, and DB gap pay-down
+pending) · Depends on: nothing · Milestone: **M1 — hardened platform**
 
 ## Goal
 
@@ -127,12 +129,12 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 
 ## Definition of done
 
-- [ ] All future-mount zones documented in `src/v1/api/index.ts`; `requireWorkspaceContext` and
+- [x] All future-mount zones documented in `src/v1/api/index.ts`; `requireWorkspaceContext` and
       the path-param guard available (`requireLevelPermissions` already exists — reuse it).
-- [ ] Permission catalog declared for all eight domains, with behavior tests derived from it.
+- [x] Permission catalog declared for all eight domains, with behavior tests derived from it.
 - [ ] Remaining `docs/data-model.md` § Known gaps closed: missing indexes added, the
       at-least-one-owner invariant enforced.
 - [ ] `domain_events` table migrated; scaffold published/subscribe works in a transaction test.
 - [ ] Workspace currency/timezone/business-day settings exist and are validated.
-- [ ] Test factories exist and are used by at least one existing suite.
+- [x] Test factories exist and are used by at least one existing suite.
 - [ ] `bun run typecheck` and `bun run test` pass; `docs/data-model.md` / `docs/api.md` updated.

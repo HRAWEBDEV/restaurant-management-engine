@@ -1,49 +1,40 @@
+import { workspaceDomainPermissions } from "./domainPermissions";
+
 /**
  * Workspace-level roles and the permissions granted to each role.
  *
  * Permissions are namespaced strings (`resource:action` or `resource:sub:action`)
  * so they can be checked individually at the route/service layer.
  * `workspacePermissions` is the source of truth: roles are its keys, kept
- * in sync with the `workspace_roles` pg enum. `member` exists as a key but
- * currently grants nothing; only `admin` has grants.
+ * in sync with the `workspace_roles` pg enum. The workspace-management
+ * strings plus the full pre-declared domain catalog (`workspaceDomainPermissions`)
+ * are granted to `admin`; `member` exists as a key but currently grants
+ * nothing and is tuned per phase as domains land.
  */
+const workspaceManagementPermissions = [
+  "workspace:read",
+  "workspace:update",
+  "workspace:delete",
+  "workspace:member:read",
+  "workspace:member:add",
+  "workspace:member:update",
+  "workspace:member:remove",
+  "workspace:setting:read",
+  "workspace:setting:update",
+] as const;
+
 const workspacePermissions = {
   admin: [
-    "workspace:read",
-    "workspace:update",
-    "workspace:delete",
-    "workspace:member:read",
-    "workspace:member:add",
-    "workspace:member:update",
-    "workspace:member:remove",
-    "workspace:setting:read",
-    "workspace:setting:update",
-    "catalog:read",
-    "catalog:manage",
-    "catalog:category:create",
-    "catalog:category:update",
-    "catalog:category:delete",
-    "catalog:tax:create",
-    "catalog:tax:update",
-    "catalog:tax:delete",
-    "floor:read",
-    "floor:manage",
-    "order:read",
-    "order:create",
-    "order:update",
-    "order:void",
-    "order:comp",
-    "order:discount",
-    "kitchen:read",
-    "kitchen:manage",
-    "inventory:read",
-    "inventory:manage",
-    "staff:read",
-    "staff:manage",
-    "payment:read",
-    "payment:create",
-    "payment:refund",
-    "report:read",
+    ...workspaceManagementPermissions,
+    ...workspaceDomainPermissions.catalog,
+    ...workspaceDomainPermissions.inventory,
+    ...workspaceDomainPermissions.floor,
+    ...workspaceDomainPermissions.order,
+    ...workspaceDomainPermissions.kitchen,
+    ...workspaceDomainPermissions.payment,
+    ...workspaceDomainPermissions.staff,
+    ...workspaceDomainPermissions.labor,
+    ...workspaceDomainPermissions.report,
   ],
   member: [],
 } as const;

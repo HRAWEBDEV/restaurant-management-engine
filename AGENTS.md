@@ -60,10 +60,12 @@ src/services/                 DB-access classes (organizations, organization mem
                               ActivityLogger; AccountsService orchestrates organization +
                               default workspace)
 src/utils/                    AuthContext helpers, tenant header helpers (organizationContext,
-                              workspaceContext), error classes (InternalError, NotFoundError,
-                              ForbiddenError, ConflictError), AssetStorage (save/remove files
-                              under static/)
-src/utils/roles-permissions/  per-role permission strings + checkLevelPermissions
+                              workspaceContext — incl. requireWorkspaceContext and the
+                              verifyOrganizationIdParam path-param guard), error classes
+                              (InternalError, NotFoundError, ForbiddenError, ConflictError),
+                              AssetStorage (save/remove files under static/)
+src/utils/roles-permissions/  per-role permission strings + checkLevelPermissions +
+                              domainPermissions (pre-declared operational-domain vocabulary)
 src/utils/activityLoggerHelpers.ts  defineActivity / buildChanges / renderSummary audit helpers
 src/utils/activityDefinitions.ts    per-entity audit definitions (organizationActivity, workspaceActivity)
 src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes, auth guard,
@@ -153,10 +155,12 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
 - Permissions: namespaced strings (`resource:action` / `resource:sub:action`) declared per role in
   `src/utils/roles-permissions/`. Two levels (organization, workspace) plus `organizationWorkspace`
   (either level grants). Check with `checkLevelPermissions(...)`, passing roles resolved from
-  membership rows — never client input. Only `owner` (org) and `admin` (workspace) roles carry
+  membership rows — never client input. Every operational domain's vocabulary is pre-declared in
+  `domainPermissions.ts`; the full catalog is granted to workspace `admin` today, with `member`
+  grants tuned per phase. Only `owner` (org) and `admin` (workspace) roles carry
   grants so far, plus organization `admin` which grants `organization:user:create`
   (`organizationPermissions` also keys `member` with an empty list to match
-  the `organization_roles` enum); only the organization update routes enforce them so far.
+  the `organization_roles` enum).
 - Audit: every state change should write an append-only `activity_logs` row via `ActivityLogger`
   (constructed with the same transaction as the mutation), calling `recordChange(...)` with the
   entity's definition from `src/utils/activityDefinitions.ts` (e.g. `organizationActivity`),
@@ -183,7 +187,10 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   only through the header, with no path param, so the header cannot disagree with the URL.
   When a route does carry an organization path param, the handler must verify it matches the
   header organization. `getContextWorkspaceRole` returns `undefined` when
-  `workspaceRoleMiddleware` has not run. The order of the two middlewares
+  `workspaceRoleMiddleware` has not run; workspace-scoped handlers read the
+  tenant via `requireWorkspaceContext` (which throws `ForbiddenError` in that
+  case) and guard organization path params with `verifyOrganizationIdParam`.
+  The order of the two middlewares
   matters: `workspaceRoleMiddleware` reads the membership row `organizationMemberMiddleware`
   sets.
 - All currently planned route modules are wired (auth, organizations incl. member listing,

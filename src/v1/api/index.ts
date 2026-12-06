@@ -33,6 +33,26 @@ const checkHealth = createRoute({
   },
 });
 
+/**
+ * Mount zones, enforced by position (review new mounts against this):
+ *
+ * 1. PUBLIC (before `use(authMiddleware)`) — no session required: health,
+ *    OpenAPI doc/UI, auth routes.
+ * 2. SESSION-SCOPED + ORGANIZATION-SCOPED (between `use(authMiddleware)` and
+ *    `use(organizationMemberMiddleware)`) — signed in; routes that only need
+ *    the caller (permission catalog, organizations, users, workspaces,
+ *    invitation inbox) mount right after the auth guard; routes that address
+ *    an organization through the x-organization-id header alone (invitation
+ *    management, direct user creation) mount after
+ *    `use(organizationMemberMiddleware)`.
+ * 3. WORKSPACE-SCOPED (after both `use(organizationMemberMiddleware)` and
+ *    `use(workspaceRoleMiddleware)`) — every operational domain route; the
+ *    workspace comes from the x-workspace-id header and handlers read the
+ *    tenant via requireWorkspaceContext.
+ *
+ * organizationMemberMiddleware MUST stay above workspaceRoleMiddleware, which
+ * reads the organization membership it puts on the context.
+ */
 const apiV1Routes = new OpenAPIHono().basePath("/api/v1");
 apiV1Routes.openapi(checkHealth, (c) => {
   return c.json({
@@ -60,7 +80,7 @@ apiV1Routes.route("/", authRoutes);
 // every route registered after this line requires a signed in user
 apiV1Routes.use(authMiddleware);
 
-// static permission catalog: session-guarded but needs no tenant headers
+// zone 2 starts: session-scoped mounts, no tenant headers needed
 apiV1Routes.route("/", permissionsRoutes);
 apiV1Routes.route("/", organizationsRoutes);
 apiV1Routes.route("/", usersRoutes);
@@ -81,6 +101,7 @@ apiV1Routes.use(organizationMemberMiddleware);
 apiV1Routes.route("/", organizationInvitationsRoutes);
 apiV1Routes.route("/", organizationUsersRoutes);
 
+// zone 3 starts: workspace-scoped mounts, both tenant middlewares guard
 apiV1Routes.use(workspaceRoleMiddleware);
 
 // workspace-scoped catalog routes: the workspace is addressed only by the

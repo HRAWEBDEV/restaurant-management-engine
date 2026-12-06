@@ -2,7 +2,10 @@ import { Hono } from "hono";
 import { describe, expect, it } from "bun:test";
 import { setContextUser, type AuthContext, type Session } from "../../utils/AuthContext";
 import { getContextOrganizationMember } from "../../utils/organizationContext";
-import { getContextWorkspaceRole } from "../../utils/workspaceContext";
+import {
+  getContextWorkspaceId,
+  getContextWorkspaceRole,
+} from "../../utils/workspaceContext";
 import { ForbiddenError } from "../../utils/ForbiddenError";
 import { organizationMemberMiddleware } from "../organizationMemberMiddleware";
 import { workspaceRoleMiddleware } from "../workspaceRoleMiddleware";
@@ -39,6 +42,7 @@ function buildApp(userId: string) {
   });
   app.get("/context", (c) =>
     c.json({
+      workspaceId: getContextWorkspaceId(c),
       role: getContextWorkspaceRole(c),
       organizationMemberId: getContextOrganizationMember(c).id,
     }),
@@ -81,6 +85,7 @@ describe("workspaceRoleMiddleware", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      workspaceId: workspace.id,
       role: "member",
       organizationMemberId: memberMembership.id,
     });
@@ -112,6 +117,7 @@ describe("workspaceRoleMiddleware", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      workspaceId: workspace.id,
       role: "admin",
       organizationMemberId: coOwnerMembership.id,
     });

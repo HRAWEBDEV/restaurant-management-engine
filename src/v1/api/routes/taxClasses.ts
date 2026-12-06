@@ -14,7 +14,7 @@ import { type AuthContext, getContextUser } from "../../../utils/AuthContext";
 import { requireLevelPermissions } from "../../../middlewares/requireLevelPermissions";
 import { NotFoundError } from "../../../utils/NotFoundError";
 import { tenantHeadersSchema } from "../../../utils/tenantContext";
-import { getWorkspaceIdHeader } from "../../../utils/workspaceContext";
+import { requireWorkspaceContext } from "../../../utils/workspaceContext";
 import { errorResponseSchema } from "../../utils/apiErrorResponse";
 
 /**
@@ -302,7 +302,7 @@ const deleteTaxClassRoute = createRoute({
 });
 
 taxClassesRoutes.openapi(getTaxClassesRoute, async (c) => {
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
 
   const result = await new TaxClassesService(db).getTaxClasses({
     filters: { workspaceId },
@@ -313,7 +313,7 @@ taxClassesRoutes.openapi(getTaxClassesRoute, async (c) => {
 
 taxClassesRoutes.openapi(createTaxClassRoute, async (c) => {
   const body = c.req.valid("json");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new TaxClassesService(db).createTaxClass({
@@ -333,7 +333,7 @@ taxClassesRoutes.openapi(createTaxClassRoute, async (c) => {
 taxClassesRoutes.openapi(updateTaxClassRoute, async (c) => {
   const { taxClassId } = c.req.valid("param");
   const body = c.req.valid("json");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new TaxClassesService(db).updateTaxClass({
@@ -353,7 +353,7 @@ taxClassesRoutes.openapi(updateTaxClassRoute, async (c) => {
 
 taxClassesRoutes.openapi(deleteTaxClassRoute, async (c) => {
   const { taxClassId } = c.req.valid("param");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new TaxClassesService(db).deleteTaxClass({

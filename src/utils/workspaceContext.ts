@@ -1,11 +1,14 @@
 import type { Context } from "hono";
 import { z } from "@hono/zod-openapi";
 import { ForbiddenError } from "./ForbiddenError";
+import { type OrganizationMember } from "../db/schemas/organizationMembers";
 import { workspaceRoles } from "../db/schemas/workspaceMembers";
 import {
+  CONTEXT_USER_WORKSPACE_ID,
   CONTEXT_USER_WORKSPACE_MEMBER_ROLE,
   type AuthContext,
 } from "./AuthContext";
+import { getContextOrganizationMember } from "./organizationContext";
 
 const WORKSPACE_ID_HEADER = "x-workspace-id";
 
@@ -45,6 +48,25 @@ function getWorkspaceIdHeader(
   return parsed.data;
 }
 
+function setContextWorkspaceId(
+  c: Context<{
+    Variables: AuthContext;
+  }>,
+  workspaceId: string,
+) {
+  c.set(CONTEXT_USER_WORKSPACE_ID, workspaceId);
+}
+
+function getContextWorkspaceId(
+  c: Context<{
+    Variables: AuthContext;
+  }>,
+): string {
+  const workspaceId = c.get(CONTEXT_USER_WORKSPACE_ID);
+  if (!workspaceId) throw new Error("workspace id context is not set");
+  return workspaceId;
+}
+
 function setContextWorkspaceRole(
   c: Context<{
     Variables: AuthContext;
@@ -66,10 +88,49 @@ function getContextWorkspaceRole(
   return c.get(CONTEXT_USER_WORKSPACE_MEMBER_ROLE);
 }
 
+/**
+ * The resolved tenant context workspace-scoped handlers consume.
+ */
+interface WorkspaceContext {
+  workspaceId: string;
+  organizationMember: OrganizationMember;
+  workspaceRole: WorkspaceRole;
+}
+
+/**
+ * The one-stop tenant context for workspace-scoped handlers.
+ *
+ * MUST only be called from routes mounted after workspaceRoleMiddleware
+ * (which in turn runs after organizationMemberMiddleware): it throws
+ * ForbiddenError when the workspace role middleware has not run, so a
+ * handler mounted in the wrong zone fails fast instead of silently
+ * proceeding without a resolved workspace.
+ */
+function requireWorkspaceContext(
+  c: Context<{
+    Variables: AuthContext;
+  }>,
+): WorkspaceContext {
+  const workspaceRole = getContextWorkspaceRole(c);
+  if (!workspaceRole) {
+    throw new ForbiddenError("workspace context is not resolved");
+  }
+
+  return {
+    workspaceId: getContextWorkspaceId(c),
+    organizationMember: getContextOrganizationMember(c),
+    workspaceRole,
+  };
+}
+
 export {
   WORKSPACE_ID_HEADER,
   workspaceIdHeaderSchema,
   getWorkspaceIdHeader,
+  setContextWorkspaceId,
+  getContextWorkspaceId,
   setContextWorkspaceRole,
   getContextWorkspaceRole,
+  requireWorkspaceContext,
 };
+export type { WorkspaceContext };

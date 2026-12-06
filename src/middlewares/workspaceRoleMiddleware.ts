@@ -5,6 +5,7 @@ import { type AuthContext } from "../utils/AuthContext";
 import { ForbiddenError } from "../utils/ForbiddenError";
 import {
   getWorkspaceIdHeader,
+  setContextWorkspaceId,
   setContextWorkspaceRole,
 } from "../utils/workspaceContext";
 import { WorkspacesService } from "../services/workspacesService";
@@ -43,6 +44,10 @@ const workspaceRoleMiddleware = createMiddleware<{
     // also covers a workspace the caller cannot reach at all
     throw new ForbiddenError("you are not a member of this workspace");
   }
+
+  // the resolved workspace id goes on the context alongside the role, so
+  // requireWorkspaceContext is the single tenant read for handlers
+  setContextWorkspaceId(c, workspace.id);
 
   if (organizationMember.role === "owner") {
     setContextWorkspaceRole(c, "admin");

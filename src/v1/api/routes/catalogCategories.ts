@@ -15,7 +15,7 @@ import { type AuthContext, getContextUser } from "../../../utils/AuthContext";
 import { requireLevelPermissions } from "../../../middlewares/requireLevelPermissions";
 import { NotFoundError } from "../../../utils/NotFoundError";
 import { tenantHeadersSchema } from "../../../utils/tenantContext";
-import { getWorkspaceIdHeader } from "../../../utils/workspaceContext";
+import { requireWorkspaceContext } from "../../../utils/workspaceContext";
 import { errorResponseSchema } from "../../utils/apiErrorResponse";
 
 /**
@@ -375,7 +375,7 @@ const archiveCategoryRoute = createRoute({
 // PATCH /categories/reorder is not captured by the param pattern.
 catalogCategoriesRoutes.openapi(reorderCategoriesRoute, async (c) => {
   const body = c.req.valid("json");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new CatalogCategoriesService(db).reorderCategories({
@@ -389,7 +389,7 @@ catalogCategoriesRoutes.openapi(reorderCategoriesRoute, async (c) => {
 });
 
 catalogCategoriesRoutes.openapi(getCategoriesRoute, async (c) => {
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
 
   const result = await new CatalogCategoriesService(db).getCatalogCategories({
     filters: { workspaceId },
@@ -400,7 +400,7 @@ catalogCategoriesRoutes.openapi(getCategoriesRoute, async (c) => {
 
 catalogCategoriesRoutes.openapi(createCategoryRoute, async (c) => {
   const body = c.req.valid("json");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new CatalogCategoriesService(db).createCategory({
@@ -420,7 +420,7 @@ catalogCategoriesRoutes.openapi(createCategoryRoute, async (c) => {
 catalogCategoriesRoutes.openapi(updateCategoryRoute, async (c) => {
   const { categoryId } = c.req.valid("param");
   const body = c.req.valid("json");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new CatalogCategoriesService(db).updateCategory({
@@ -440,7 +440,7 @@ catalogCategoriesRoutes.openapi(updateCategoryRoute, async (c) => {
 
 catalogCategoriesRoutes.openapi(archiveCategoryRoute, async (c) => {
   const { categoryId } = c.req.valid("param");
-  const workspaceId = getWorkspaceIdHeader(c);
+  const { workspaceId } = requireWorkspaceContext(c);
   const user = getContextUser(c);
 
   const result = await new CatalogCategoriesService(db).archiveCategory({

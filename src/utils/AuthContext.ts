@@ -8,12 +8,14 @@ type Session = typeof auth.$Infer.Session;
 const USER_CONTEXT = "USER";
 const SESSION_CONTEXT = "SESSION";
 const CONTEXT_USER_ORGANIZATION_MEMBER = "userOrganizationMember";
+const CONTEXT_USER_WORKSPACE_ID = "userWorkspaceId";
 const CONTEXT_USER_WORKSPACE_MEMBER_ROLE = "userWorkspaceMemberRole";
 
 interface AuthContext {
   [USER_CONTEXT]: Session["user"];
   [SESSION_CONTEXT]: Session["session"];
   [CONTEXT_USER_ORGANIZATION_MEMBER]: OrganizationMember;
+  [CONTEXT_USER_WORKSPACE_ID]: string;
   [CONTEXT_USER_WORKSPACE_MEMBER_ROLE]: (typeof workspaceRoles)[number];
 }
 
@@ -48,6 +50,7 @@ function getContextSession(
 export type { Session, AuthContext };
 export {
   CONTEXT_USER_ORGANIZATION_MEMBER,
+  CONTEXT_USER_WORKSPACE_ID,
   CONTEXT_USER_WORKSPACE_MEMBER_ROLE,
   setContextSession,
   setContextUser,
