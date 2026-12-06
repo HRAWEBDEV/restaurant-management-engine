@@ -30,10 +30,30 @@ import { WorkspaceMembersService } from "./workspaceMembersService";
  * Same field validation as the self sign-up, plus the optional workspace to
  * join. The password is the initial one set by the creating user; the account
  * holder signs in with it and can change it later.
+ *
+ * The example is overridden on the extended schema (the sign-up example comes
+ * from the generated auth-schema and must not be edited there): without it
+ * Swagger UI's request sample omits workspaceId, hiding the field.
  */
-const createOrganizationUserSchema = signUpWithEmailSchema.extend({
-  workspaceId: z.uuid().optional(),
-});
+const createOrganizationUserSchema = signUpWithEmailSchema
+  .extend({
+    workspaceId: z.uuid().optional().openapi({
+      description:
+        "Optional workspace of the active organization; the created user is added to it as a plain member.",
+      example: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    }),
+  })
+  .openapi({
+    example: {
+      name: "Jane Doe",
+      email: "jane@example.com",
+      password: "supersecret",
+      username: "jane.doe",
+      firstName: "Jane",
+      lastName: "Doe",
+      workspaceId: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    },
+  });
 
 type CreateOrganizationUserInput = z.infer<typeof createOrganizationUserSchema>;
 

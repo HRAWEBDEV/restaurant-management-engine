@@ -386,4 +386,30 @@ describe("POST /organization/users", () => {
 
     expect(response.status).toBe(404);
   });
+
+  it("documents workspaceId in the OpenAPI request schema and example", async () => {
+    type UserCreationSchema = {
+      properties?: { workspaceId?: unknown };
+      example?: Record<string, unknown>;
+    };
+    type UserCreationDoc = {
+      paths: Record<
+        string,
+        { post?: { requestBody?: { content: Record<string, { schema?: UserCreationSchema }> } } }
+      >;
+    };
+
+    const response = await app.request("/api/v1/doc");
+    expect(response.status).toBe(200);
+    const doc = await jsonBody<UserCreationDoc>(response);
+    const schema =
+      doc.paths["/api/v1/organization/users"]?.post?.requestBody?.content[
+        "application/json"
+      ]?.schema;
+
+    expect(schema?.properties?.workspaceId).toBeTruthy();
+    expect(schema?.example?.workspaceId).toBe(
+      "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    );
+  });
 });
