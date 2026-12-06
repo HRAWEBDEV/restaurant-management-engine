@@ -486,6 +486,56 @@ const removeWorkspaceMemberRoute = createRoute({
   },
 });
 
+const leaveWorkspaceRoute = createRoute({
+  method: "delete",
+  path: "/{id}/members/me",
+  tags: ["workspaces"],
+  summary: "Leave a workspace",
+  description:
+    "Removes the caller's own workspace membership. Authorized by holding the membership itself, not by a permission grant; the sole explicit workspace admin cannot leave (so a workspace is never left without one), while organization owners may leave their explicit membership row and keep the implicit workspace admin through their organization role. Requests outside the caller's organizations are reported as not found; callers without a workspace membership row are rejected as forbidden.",
+  request: {
+    params: z.object({
+      id: z.uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Workspace left; returns the removed membership row",
+      content: {
+        "application/json": {
+          schema: z.object({ member: selectWorkspaceMemberSchema }),
+        },
+      },
+    },
+    403: {
+      description:
+        "The caller has no workspace membership row, or is the workspace's only explicit admin",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description:
+        "Workspace not found, or the caller is not a member of its organization",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 workspacesRoutes.openapi(getWorkspacesRoute, async (c) => {
   const user = getContextUser(c);
 
@@ -674,6 +724,44 @@ workspacesRoutes.openapi(addWorkspaceMemberRoute, async (c) => {
   }
 
   return c.json({ member }, StatusCodes.CREATED);
+});
+
+// Registered before the /{memberId} routes so the literal "me" segment wins
+// over the uuid-validated {memberId} param on DELETE.
+workspacesRoutes.openapi(leaveWorkspaceRoute, async (c) => {
+  const user = getContextUser(c);
+  const { id } = c.req.valid("param");
+
+  // Fetched up front so the caller's own membership row authorizes the leave
+  // and a missing/non-member workspace fails before any write.
+  const { workspace, membership, workspaceMembership } =
+    await new WorkspacesService(db).getWorkspaceById({
+      id,
+      userId: user.id,
+    });
+
+  if (!workspace || !membership) {
+    throw new NotFoundError("workspace not found");
+  }
+
+  // Leaving is authorized by holding a workspace membership, not by a
+  // permission grant; organization owners keep their implicit admin access
+  // through the organization role, so they may leave their explicit row.
+  if (!workspaceMembership) {
+    throw new ForbiddenError("you are not a member of this workspace");
+  }
+
+  const { member } = await new WorkspaceMembersService(db).leaveWorkspace({
+    id: workspaceMembership.id,
+    workspaceId: id,
+    actorUserId: user.id,
+  });
+
+  if (!member) {
+    throw new NotFoundError("workspace member not found");
+  }
+
+  return c.json({ member }, StatusCodes.OK);
 });
 
 workspacesRoutes.openapi(updateWorkspaceMemberRoleRoute, async (c) => {

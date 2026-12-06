@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { DBExecutor } from "../db/connect";
 import {
@@ -24,6 +24,7 @@ import { selectUserSchema, user } from "../../auth-schema";
 import { ActivityLogger } from "./activityLoggerService";
 import { workspaceMemberActivity } from "../utils/activityDefinitions";
 import { ConflictError } from "../utils/ConflictError";
+import { ForbiddenError } from "../utils/ForbiddenError";
 import { isUniqueViolation } from "../utils/dbErrors";
 import { InternalError } from "../utils/InternalError";
 import { UsersService } from "./usersService";
@@ -126,6 +127,20 @@ const removeWorkspaceMemberResponseSchema = z.object({
 type RemoveWorkspaceMemberResponse = z.infer<
   typeof removeWorkspaceMemberResponseSchema
 >;
+
+const leaveWorkspaceSchema = z.object({
+  id: z.uuid(),
+  workspaceId: z.uuid(),
+  actorUserId: z.string().min(1),
+});
+
+type LeaveWorkspaceProps = z.infer<typeof leaveWorkspaceSchema>;
+
+const leaveWorkspaceResponseSchema = z.object({
+  member: selectWorkspaceMemberSchema.nullable(),
+});
+
+type LeaveWorkspaceResponse = z.infer<typeof leaveWorkspaceResponseSchema>;
 
 /**
  * Data access service for workspace memberships.
@@ -410,6 +425,94 @@ class WorkspaceMembersService {
       return { member };
     });
   }
+
+  /**
+   * Deletes the caller's own workspace membership — the "leave workspace"
+   * flow, authorized by the membership itself instead of a permission grant.
+   * The sole explicit workspace admin is refused (`ForbiddenError`), so a
+   * workspace cannot be left without one; organization owners are not blocked
+   * because they keep the implicit workspace admin through their organization
+   * role. Scoped like `removeWorkspaceMember` — a membership id from another
+   * workspace is reported as missing. The delete and a
+   * `workspace_member.left` activity row run on one transaction, diffed
+   * against the pre-delete row. Returns the deleted row or null when the
+   * membership does not exist in the workspace.
+   */
+  async leaveWorkspace(
+    props: LeaveWorkspaceProps,
+  ): Promise<LeaveWorkspaceResponse> {
+    // Snapshot label for the audit row; survives later user renames/deletes.
+    const { user: actor } = await new UsersService(this.db).getUserById({
+      id: props.actorUserId,
+    });
+    const actorLabel = actor?.name ?? "unknown user";
+
+    return this.db.transaction(async (tx) => {
+      const { member: before } = await new WorkspaceMembersService(
+        tx,
+      ).getWorkspaceMemberById({
+        id: props.id,
+        workspaceId: props.workspaceId,
+      });
+
+      if (!before) {
+        return { member: null };
+      }
+
+      if (before.role === "admin") {
+        // Organization owners keep the implicit workspace admin through their
+        // organization role, so leaving never strands their access.
+        const [organizationMembership] = await tx
+          .select({ role: organizationMembers.role })
+          .from(organizationMembers)
+          .where(eq(organizationMembers.id, before.organizationMemberId))
+          .limit(1);
+
+        const isOrganizationOwner = organizationMembership?.role === "owner";
+
+        if (!isOrganizationOwner) {
+          const [adminCount] = await tx
+            .select({ count: sql<number>`count(*)::int` })
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.workspaceId, props.workspaceId),
+                eq(workspaceMembers.role, "admin"),
+              ),
+            );
+
+          if ((adminCount?.count ?? 0) <= 1) {
+            throw new ForbiddenError(
+              "you cannot leave the workspace as its last workspace admin",
+            );
+          }
+        }
+      }
+
+      const [member] = await tx
+        .delete(workspaceMembers)
+        .where(eq(workspaceMembers.id, before.id))
+        .returning();
+
+      if (!member) {
+        throw new InternalError("workspace member delete returned no row");
+      }
+
+      // Written on the same transaction, so the audit row commits or rolls
+      // back together with the membership.
+      await new ActivityLogger(tx).recordChange(workspaceMemberActivity, {
+        organizationId: before.organizationId,
+        workspaceId: before.workspaceId,
+        actor: { userId: props.actorUserId, label: actorLabel },
+        action: "left",
+        entityId: member.id,
+        before,
+        after: null,
+      });
+
+      return { member };
+    });
+  }
 }
 
 export type {
@@ -424,6 +527,8 @@ export type {
   AddWorkspaceMemberResponse,
   RemoveWorkspaceMemberProps,
   RemoveWorkspaceMemberResponse,
+  LeaveWorkspaceProps,
+  LeaveWorkspaceResponse,
 };
 export {
   getWorkspaceMembersFiltersSchema,
@@ -437,5 +542,7 @@ export {
   addWorkspaceMemberResponseSchema,
   removeWorkspaceMemberSchema,
   removeWorkspaceMemberResponseSchema,
+  leaveWorkspaceSchema,
+  leaveWorkspaceResponseSchema,
   WorkspaceMembersService,
 };

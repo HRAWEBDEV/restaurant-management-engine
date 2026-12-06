@@ -72,14 +72,19 @@ const organizationMemberActivity = defineActivity<OrganizationMember>()({
 
 /**
  * Audit definition for workspace memberships. The summary names the role so
- * a feed stays readable; `diff` captures role transitions.
+ * a feed stays readable; `diff` captures role transitions. `left` marks a
+ * self-initiated departure, summarized differently from an admin removal.
  */
 const workspaceMemberActivity = defineActivity<WorkspaceMember>()({
   entityType: "workspace_member",
-  actions: ["created", "updated", "deleted"],
+  actions: ["created", "updated", "deleted", "left"],
   diff: ["role"],
   summarize: ({ action, actor, before, after }) => {
     const role = after?.role ?? before?.role;
+
+    if (action === "left") {
+      return `${actor} left the workspace${role ? ` (was "${role}")` : ""}`;
+    }
 
     return `${actor} ${action} workspace membership${role ? ` as "${role}"` : ""}`;
   },

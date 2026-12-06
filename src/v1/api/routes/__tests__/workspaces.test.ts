@@ -1234,3 +1234,165 @@ describe("DELETE /workspaces/{id}/members/{memberId}", () => {
     expect(body.code).toBe("NOT_SIGNED_IN");
   });
 });
+
+describe("DELETE /workspaces/{id}/members/me", () => {
+  it("lets a plain workspace member leave and writes a workspace_member.left audit row", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+    const workspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: membership.id,
+      organizationId: organization.id,
+      role: "member",
+      addedBy: owner.userId,
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members/me`,
+      {
+        method: "DELETE",
+        headers: { cookie: memberUser.cookie },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{ member: { id: string } }>(response);
+    expect(body.member.id).toBe(workspaceMembership.id);
+
+    const [row] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.id, workspaceMembership.id));
+    expect(row).toBeUndefined();
+
+    const [log] = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, workspaceMembership.id));
+    expect(log).toMatchObject({
+      organizationId: organization.id,
+      workspaceId: workspace.id,
+      actorUserId: memberUser.userId,
+      action: "left",
+      entityType: "workspace_member",
+      entityId: workspaceMembership.id,
+      changes: { role: { from: "member", to: null } },
+    });
+    expect(log?.summary).toContain("left the workspace");
+  });
+
+  it("blocks the sole explicit workspace admin with 403 and keeps the membership", async () => {
+    const owner = await signUp();
+    const adminUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    const adminMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: adminUser.userId,
+      role: "member",
+    });
+    // Drop the owner's membership row so the leaving admin is the sole one,
+    // then add the admin.
+    await testDb
+      .delete(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspace.id));
+    const adminWorkspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: adminMembership.id,
+      organizationId: organization.id,
+      role: "admin",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members/me`,
+      {
+        method: "DELETE",
+        headers: { cookie: adminUser.cookie },
+      },
+    );
+
+    expect(response.status).toBe(403);
+    const body = await jsonBody<{ code?: string }>(response);
+    expect(body.code).toBe("FORBIDDEN");
+
+    const [row] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.id, adminWorkspaceMembership.id));
+    expect(row?.id).toBe(adminWorkspaceMembership.id);
+  });
+
+  it("lets an organization owner leave even as the sole explicit admin", async () => {
+    const { cookie } = await signUp();
+    const { workspace } = await createOrganization(cookie);
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members/me`,
+      {
+        method: "DELETE",
+        headers: { cookie },
+      },
+    );
+
+    expect(response.status).toBe(200);
+
+    const [row] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspace.id));
+    expect(row).toBeUndefined();
+  });
+
+  it("rejects an organization member without a workspace membership row with 403", async () => {
+    const owner = await signUp();
+    const memberUser = await signUp();
+    const { organization, workspace } = await createOrganization(owner.cookie);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.userId,
+      role: "member",
+    });
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members/me`,
+      {
+        method: "DELETE",
+        headers: { cookie: memberUser.cookie },
+      },
+    );
+
+    expect(response.status).toBe(403);
+  });
+
+  it("reports a workspace outside the caller's organizations as 404", async () => {
+    const owner = await signUp();
+    const outsider = await signUp();
+    const { workspace } = await createOrganization(owner.cookie);
+
+    const response = await app.request(
+      `/api/v1/workspaces/${workspace.id}/members/me`,
+      {
+        method: "DELETE",
+        headers: { cookie: outsider.cookie },
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+
+  it("rejects requests without a session with 401", async () => {
+    const response = await app.request(
+      "/api/v1/workspaces/44444444-4444-4444-8444-444444444444/members/me",
+      { method: "DELETE" },
+    );
+
+    expect(response.status).toBe(401);
+    const body = await jsonBody<{ code?: string }>(response);
+    expect(body.code).toBe("NOT_SIGNED_IN");
+  });
+});

@@ -344,6 +344,11 @@ Enforcement status:
 - `PATCH|DELETE /workspaces/{id}/members/{memberId}` enforce `workspace:member:update` /
   `workspace:member:remove` at `organizationWorkspace` level; callers cannot target their own
   membership (403 otherwise).
+- `DELETE /workspaces/{id}/members/me` (leave) authorizes by holding the workspace membership
+  itself, not a permission grant; the caller's sole explicit admin role is protected — a
+  non-owner sole admin is refused (403) so a workspace is never left without an explicit admin,
+  while an organization owner may leave (their implicit admin survives through the organization
+  role).
 - The workspace-scoped catalog category routes (`GET|POST /workspace/catalog/categories`,
   `PATCH /workspace/catalog/categories/reorder`,
   `PATCH|DELETE /workspace/catalog/categories/{categoryId}`) enforce `catalog:read` /

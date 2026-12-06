@@ -657,3 +657,233 @@ describe("WorkspaceMembersService.removeWorkspaceMember", () => {
     expect(logs).toHaveLength(0);
   });
 });
+
+describe("WorkspaceMembersService.leaveWorkspace", () => {
+  it("deletes the caller's membership, returns the removed row, and writes a workspace_member.left audit row", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const memberUser = await createTestUser(testDb);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.id,
+      role: "member",
+    });
+    const workspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: membership.id,
+      organizationId: organization.id,
+      role: "member",
+    });
+
+    const { member } = await membersService.leaveWorkspace({
+      id: workspaceMembership.id,
+      workspaceId: workspace.id,
+      actorUserId: memberUser.id,
+    });
+
+    expect(member).toMatchObject({
+      id: workspaceMembership.id,
+      workspaceId: workspace.id,
+      organizationId: organization.id,
+      role: "member",
+    });
+
+    const { member: gone } = await membersService.getWorkspaceMemberById({
+      id: workspaceMembership.id,
+      workspaceId: workspace.id,
+    });
+    expect(gone).toBeNull();
+
+    const [log] = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, workspaceMembership.id));
+    expect(log).toMatchObject({
+      organizationId: organization.id,
+      workspaceId: workspace.id,
+      actorUserId: memberUser.id,
+      action: "left",
+      entityType: "workspace_member",
+      entityId: workspaceMembership.id,
+      changes: { role: { from: "member", to: null } },
+    });
+    expect(log?.summary).toContain("left the workspace");
+  });
+
+  it("blocks a non-owner sole explicit admin with ForbiddenError and keeps the membership", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const adminUser = await createTestUser(testDb);
+    const adminMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: adminUser.id,
+      role: "member",
+    });
+    // Drop the owner's membership row so the leaving admin is the sole one,
+    // then add the admin.
+    await testDb
+      .delete(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspace.id));
+    const adminWorkspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: adminMembership.id,
+      organizationId: organization.id,
+      role: "admin",
+    });
+
+    await expect(
+      membersService.leaveWorkspace({
+        id: adminWorkspaceMembership.id,
+        workspaceId: workspace.id,
+        actorUserId: adminUser.id,
+      }),
+    ).rejects.toMatchObject({ name: "ForbiddenError" });
+
+    const { member: stillThere } = await membersService.getWorkspaceMemberById({
+      id: adminWorkspaceMembership.id,
+      workspaceId: workspace.id,
+    });
+    expect(stillThere).not.toBeNull();
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, adminWorkspaceMembership.id));
+    expect(logs).toHaveLength(0);
+  });
+
+  it("lets an admin leave when another explicit admin remains", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const adminUser = await createTestUser(testDb);
+    const adminMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: adminUser.id,
+      role: "member",
+    });
+    const adminWorkspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: adminMembership.id,
+      organizationId: organization.id,
+      role: "admin",
+    });
+
+    const { member } = await membersService.leaveWorkspace({
+      id: adminWorkspaceMembership.id,
+      workspaceId: workspace.id,
+      actorUserId: adminUser.id,
+    });
+
+    expect(member).not.toBeNull();
+  });
+
+  it("lets an organization owner leave even as the sole explicit admin", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const [ownerWorkspaceMembership] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, workspace.id));
+
+    const { member } = await membersService.leaveWorkspace({
+      id: ownerWorkspaceMembership?.id as string,
+      workspaceId: workspace.id,
+      actorUserId: owner.id,
+    });
+
+    expect(member).not.toBeNull();
+
+    const { member: gone } = await membersService.getWorkspaceMemberById({
+      id: ownerWorkspaceMembership?.id as string,
+      workspaceId: workspace.id,
+    });
+    expect(gone).toBeNull();
+  });
+
+  it("returns null for unknown membership ids", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+
+    const { member } = await membersService.leaveWorkspace({
+      id: randomUUID(),
+      workspaceId: workspace.id,
+      actorUserId: owner.id,
+    });
+
+    expect(member).toBeNull();
+  });
+
+  it("rolls the audit row back together with the membership delete", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const memberUser = await createTestUser(testDb);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.id,
+      role: "member",
+    });
+    const workspaceMembership = await addWorkspaceMember(testDb, {
+      workspaceId: workspace.id,
+      organizationMemberId: membership.id,
+      organizationId: organization.id,
+      role: "member",
+    });
+
+    await expect(
+      testDb.transaction(async (tx) => {
+        const { member } = await new WorkspaceMembersService(
+          tx,
+        ).leaveWorkspace({
+          id: workspaceMembership.id,
+          workspaceId: workspace.id,
+          actorUserId: memberUser.id,
+        });
+        expect(member).not.toBeNull();
+
+        throw new Error("rollback");
+      }),
+    ).rejects.toThrow("rollback");
+
+    const [stillThere] = await testDb
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.id, workspaceMembership.id));
+    expect(stillThere?.id).toBe(workspaceMembership.id);
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, workspaceMembership.id));
+    expect(logs).toHaveLength(0);
+  });
+});
