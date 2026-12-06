@@ -14,6 +14,7 @@ import {
   organizationInvitationsRoutes,
 } from "./routes/invitations";
 import { organizationUsersRoutes } from "./routes/organizationUsers";
+import { permissionsRoutes } from "./routes/permissions";
 import { catalogCategoriesRoutes } from "./routes/catalogCategories";
 import { taxClassesRoutes } from "./routes/taxClasses";
 import { organizationsRoutes } from "./routes/organizations";
@@ -59,6 +60,8 @@ apiV1Routes.route("/", authRoutes);
 // every route registered after this line requires a signed in user
 apiV1Routes.use(authMiddleware);
 
+// static permission catalog: session-guarded but needs no tenant headers
+apiV1Routes.route("/", permissionsRoutes);
 apiV1Routes.route("/", organizationsRoutes);
 apiV1Routes.route("/", usersRoutes);
 apiV1Routes.route("/", workspacesRoutes);

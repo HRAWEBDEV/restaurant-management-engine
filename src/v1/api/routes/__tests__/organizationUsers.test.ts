@@ -332,7 +332,12 @@ describe("POST /organization/users", () => {
     const {
       organization: { id: organizationId },
     } = await createOrganization(owner.cookie);
-    const existing = await createTestUser(testDb);
+    // Hyphen-free: nanoid can emit hyphens, but the api's username schema
+    // rejects them with 400 — this test must exercise the conflict, not the
+    // validation.
+    const existing = await createTestUser(testDb, {
+      username: `taken_${nanoid(10).replaceAll("-", "").toLowerCase()}`,
+    });
 
     const response = await createOrganizationUser(
       owner.cookie,

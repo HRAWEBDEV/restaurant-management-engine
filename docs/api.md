@@ -82,6 +82,7 @@ from any signed-in session; untouched sessions hard-expire 24h after their last 
 
 | Method | Path | Description |
 | --- | --- | --- |
+| GET | `/permissions` | Static permission catalog grouped by level and role: `{ levels: { organization: { roles: { owner: [...], admin: [...], member: [] } }, workspace: { roles: { admin: [...], member: [] } } } }`, derived live from the role-permission maps the API enforces against (`src/utils/roles-permissions/`). Needs a session but no tenant headers; mounted before the tenant middlewares. |
 | GET | `/organizations` | List the session user's organizations, newest first. |
 | GET | `/organizations/{id}` | Organization + the caller's membership row; 404 when not a member. |
 | GET | `/organizations/{id}/members` | The organization's members, oldest join first. Members get each row joined with the organization, the member's user row, and the user who added them (`addedByUser`, null when unknown); signed-in non-members get a limited view with only `firstName`, `lastName`, and `email` per member; 404 when the organization does not exist. |
