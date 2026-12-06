@@ -31,7 +31,7 @@ activity_logs  ── append-only audit feed, scoped to organization (+ optional
 ```
 
 - **User** — a human. Created and authenticated by Better Auth; the app never inserts `user` rows
-  directly (test factories are the exception).
+  directly except for organization-scoped direct user creation (and test factories).
 - **Organization** — the tenant/account boundary (a restaurant group or single venue). Ownership is
   expressed through `organization_members` rows with `role = 'owner'`; there is no `owner_id`
   column.
@@ -303,7 +303,7 @@ scoping explicit at every query site).
 | Organization role | Intended capability |
 | --- | --- |
 | `owner` | Full control: update/delete organization, manage members/invitations, create/manage workspaces, billing |
-| `admin` | Manage members and workspaces, all workspace content |
+| `admin` | Manage members and workspaces, all workspace content; create users directly for the organization |
 | `member` | Belongs to the organization; only reaches workspaces explicitly assigned |
 
 | Workspace role | Intended capability |
@@ -315,7 +315,8 @@ Permissions are namespaced strings (`resource:action` / `resource:sub:action`) d
 `src/utils/roles-permissions/`:
 
 - `organizationPermissions` — keyed by organization role, kept in sync with the `organization_roles`
-  enum. Only `owner` has grants today; `admin`/`member` exist as keys with empty lists.
+  enum. `owner` has the full grant list; `admin` grants `organization:user:create` only;
+  `member` exists as a key with an empty list.
 - `workspacePermissions` — keyed by workspace role (`admin`, `member`). Only `admin` has grants.
 - `checkLevelPermissions({ level, permission, organizationRole, workspaceRole })` checks at
   `organization`, `workspace`, or `organizationWorkspace` level (the last grants when **either**
@@ -450,7 +451,27 @@ Intended lifecycle, per the schema:
    audit rows. Not pending / expired / already a member raise conflicts. Promote roles afterwards.
 6. Revoke: transition a pending row to `revoked`, freeing the partial-index slot.
 
-### 6. Add / remove members
+### 6. Create a user on behalf of an organization (direct user creation)
+
+`POST /organization/users` (backed by `OrganizationUsersService.createOrganizationUser`)
+creates an identity instead of inviting one. The caller (owner or org `admin`, permission
+`organization:user:create`) supplies the profile fields and an initial password:
+
+1. Pre-checks: email (case-insensitive) and username uniqueness, and — when a `workspaceId` is
+   supplied — that the workspace belongs to the header organization (else 404).
+2. One transaction inserts the `user` row (email lowercased, `email_verified = false`,
+   username stored lowercase with `display_username` in the typed casing), the `account` row
+   (`provider_id = 'credential'`, password hashed with Better Auth's default
+   `hashPassword`), and the `organization_members` row (plain `member`,
+   `added_by` = the creating user), plus the `workspace_members` row (plain `member`) when a
+   workspace was requested — with a `member.created` audit row (the workspace addition writes
+   its own `workspace_member.created` row).
+3. Direct inserts (not `auth.api`) keep the whole flow atomic — Better Auth's api runs on the
+   shared db handle and cannot join the transaction. Because the password uses Better Auth's
+   default hash, the created user signs in through the standard email/password flow.
+4. The `email_verified` flag is not enforced anywhere yet, matching invitation acceptance.
+
+### 7. Add / remove members
 
 - Adding an existing user directly (org or workspace level) inserts the membership row with the
   desired role and `added_by` from the acting user. Workspace additions require the target's

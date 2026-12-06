@@ -61,7 +61,7 @@ src/
 │   └── workspaceRoleMiddleware.ts       x-workspace-id header -> workspace role on context
 ├── services/                    DB-access classes (organizations, organization members,
 │                                organization invitations, workspaces, workspace members, users,
-│                                activity logger, accounts orchestrator)
+│                                organization users, activity logger, accounts orchestrator)
 ├── utils/
 │   ├── AuthContext.ts           context user/session accessors + AuthContext type
 │   ├── organizationContext.ts   x-organization-id header helpers
@@ -97,8 +97,8 @@ Order is load-bearing — a route mount only sees the middlewares registered bef
    middleware, like sign-out does).
 3. `use(authMiddleware)` — every mount after this requires a signed-in user.
 4. `organizationsRoutes`, `usersRoutes`, `workspacesRoutes`.
-5. `use(organizationMemberMiddleware)`, then the organization-scoped invitation routes (the
-   middleware's first consumers, enforcing permissions with `requireLevelPermissions`), then
+5. `use(organizationMemberMiddleware)`, then the organization-scoped invitation and direct
+   user-creation routes (enforcing permissions with `requireLevelPermissions`), then
    `use(workspaceRoleMiddleware)` — future workspace-scoped domains mount after it.
    `organizationMemberMiddleware` must stay above `workspaceRoleMiddleware`, which reads the
    membership row the former sets.

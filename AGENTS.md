@@ -154,7 +154,8 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `src/utils/roles-permissions/`. Two levels (organization, workspace) plus `organizationWorkspace`
   (either level grants). Check with `checkLevelPermissions(...)`, passing roles resolved from
   membership rows — never client input. Only `owner` (org) and `admin` (workspace) roles carry
-  grants so far (`organizationPermissions` also keys `admin`/`member` with empty lists to match
+  grants so far, plus organization `admin` which grants `organization:user:create`
+  (`organizationPermissions` also keys `member` with an empty list to match
   the `organization_roles` enum); only the organization update routes enforce them so far.
 - Audit: every state change should write an append-only `activity_logs` row via `ActivityLogger`
   (constructed with the same transaction as the mutation), calling `recordChange(...)` with the
@@ -203,6 +204,16 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   session-scoped invitation routes before the tenant middlewares (the invitee is usually not a
   member yet; no tenant header, the email match authorizes). The `email_verified` flag is not
   enforced; the accepter is matched by account email.
+- Direct user creation is implemented in `OrganizationUsersService.createOrganizationUser`
+  (user + credential `account` rows inserted directly with Better Auth's default
+  `hashPassword` — not via `auth.api`, so the whole flow shares one transaction — plus the
+  organization membership as plain `member` and, when a `workspaceId` of the organization is
+  supplied, a workspace membership as plain `member`; `member.created` audit row, with the
+  workspace addition writing its own `workspace_member.created` row) and exposed at
+  `POST /organization/users` — mounted with the organization-scoped routes between the tenant
+  middlewares, guarded by `organization:user:create` via `requireLevelPermissions` (granted to
+  organization `owner` and `admin`). The caller provides the initial password; duplicate
+  email/username is a conflict, a foreign/unknown workspace is a 404.
 
 ## Environment and runtime
 

@@ -13,6 +13,7 @@ import {
   invitationsRoutes,
   organizationInvitationsRoutes,
 } from "./routes/invitations";
+import { organizationUsersRoutes } from "./routes/organizationUsers";
 import { catalogCategoriesRoutes } from "./routes/catalogCategories";
 import { taxClassesRoutes } from "./routes/taxClasses";
 import { organizationsRoutes } from "./routes/organizations";
@@ -71,10 +72,11 @@ apiV1Routes.route("/", invitationsRoutes);
 // which reads the organization membership it puts on the context.
 apiV1Routes.use(organizationMemberMiddleware);
 
-// organization-scoped invitations: the tenant header scopes every route and
-// permission middleware enforces the grants; no workspace role is needed, so
-// they mount between the two tenant middlewares.
+// organization-scoped invitations and direct user creation: the tenant header
+// scopes every route and permission middleware enforces the grants; no
+// workspace role is needed, so they mount between the two tenant middlewares.
 apiV1Routes.route("/", organizationInvitationsRoutes);
+apiV1Routes.route("/", organizationUsersRoutes);
 
 apiV1Routes.use(workspaceRoleMiddleware);
 

@@ -4,8 +4,8 @@
  * Permissions are namespaced strings (`resource:action` or `resource:sub:action`)
  * so they can be checked individually at the route/service layer.
  * `organizationPermissions` is the source of truth: roles are its keys, kept
- * in sync with the `organization_roles` pg enum. `admin` and `member` exist as
- * keys but currently grant nothing; only `owner` has grants.
+ * in sync with the `organization_roles` pg enum. `member` exists as a key but
+ * currently grants nothing; `admin` grants `organization:user:create` only.
  */
 const organizationPermissions = {
   owner: [
@@ -18,6 +18,7 @@ const organizationPermissions = {
     "organization:member:remove",
     "organization:invitation:read",
     "organization:invitation:revoke",
+    "organization:user:create",
     "workspace:create",
     "workspace:read",
     "workspace:update",
@@ -26,7 +27,7 @@ const organizationPermissions = {
     "billing:read",
     "billing:manage",
   ],
-  admin: [],
+  admin: ["organization:user:create"],
   member: [],
 } as const;
 

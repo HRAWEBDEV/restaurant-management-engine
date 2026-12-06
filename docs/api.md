@@ -53,7 +53,7 @@ request.
 ### Router order (`src/v1/api/index.ts`)
 
 Public routes → `/doc` → auth routes → `use(authMiddleware)` → protected routes →
-`use(organizationMemberMiddleware)` → organization-scoped invitation routes →
+`use(organizationMemberMiddleware)` → organization-scoped invitation and user-creation routes →
 `use(workspaceRoleMiddleware)` → workspace-scoped catalog routes → `notFound`/`onError`.
 A mount only sees middlewares registered before it.
 
@@ -107,6 +107,7 @@ from any signed-in session; untouched sessions hard-expire 24h after their last 
 | GET | `/organization/invitations` | The active organization's invitations (from `x-organization-id`), newest first, each joined with the organization and the inviter; optional `?status=` filter. Mounted after `organizationMemberMiddleware`; permission `organization:invitation:read` enforced by `requireLevelPermissions`; 403 when not a member or not permitted. |
 | POST | `/organization/invitations` | Create a pending invitation `{ invitedUserEmail }` for the active organization (`x-organization-id`); email normalized lowercase, server-set 7-day expiry, inviter from the session. Permission `organization:member:invite`; 403 when not a member or not permitted; 409 when the email is already a member or an invitation is already pending. |
 | POST | `/organization/invitations/{invitationId}/revoke` | Revoke a pending invitation of the active organization → 200 `{ invitation }` with status `revoked` (rows are kept as history); frees the invitee's email for a new pending invitation. Revoker from the session. Permission `organization:invitation:revoke`; 403 when not a member or not permitted; 404 when no such invitation in the organization; 409 when it is not pending (including lazily expired). |
+| POST | `/organization/users` | Create a user account on behalf of the active organization (`x-organization-id`): user + email/password credential, then the organization membership (plain `member`) — plus a workspace membership (plain `member`) when a `workspaceId` of that organization is supplied — all in one transaction → 201 `{ user, member, workspaceMember }`. The caller provides the initial password; the created user signs in with it. Creator from the session. Permission `organization:user:create` (owner and org admin); 403 when not a member or not permitted; 404 when the workspace is outside the organization or unknown; 409 when the email or username already belongs to a user. |
 
 ### Tenant middlewares
 
