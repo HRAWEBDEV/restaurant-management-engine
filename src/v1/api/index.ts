@@ -15,6 +15,7 @@ import {
 } from "./routes/invitations";
 import { organizationUsersRoutes } from "./routes/organizationUsers";
 import { permissionsRoutes } from "./routes/permissions";
+import { activityRoutes } from "./routes/activity";
 import { catalogCategoriesRoutes } from "./routes/catalogCategories";
 import { taxClassesRoutes } from "./routes/taxClasses";
 import { organizationsRoutes } from "./routes/organizations";
@@ -109,6 +110,11 @@ apiV1Routes.use(workspaceRoleMiddleware);
 // truth) and requireLevelPermissions enforces the catalog grants.
 apiV1Routes.route("/", catalogCategoriesRoutes);
 apiV1Routes.route("/", taxClassesRoutes);
+
+// workspace-scoped activity feed: same mount pattern as the catalog routes;
+// activity:read is granted to every workspace role, so any member can read
+// the audit context behind workspace-scoped events.
+apiV1Routes.route("/", activityRoutes);
 
 // global error handling, keep this after all routes
 apiV1Routes.notFound((c) => new NotFoundError().handle(c));

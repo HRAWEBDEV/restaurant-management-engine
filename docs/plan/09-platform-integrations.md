@@ -17,16 +17,34 @@ pass (rate limits, request logging, readiness).
 
 ### 1. Event persistence, replay & webhooks (scope 97–98)
 
-- Upgrade Phase 0's bus: every published event is durable in `domain_events`; add a
-  `webhook_subscriptions` table (`workspace_id`, `url`, `secret` (encrypted at rest — the
-  delivery signer needs the plaintext to compute HMACs; hashing only works for verifying
-  *inbound* secrets), `event_types` array, `is_active`) and a `webhook_deliveries` log
-  (`subscription_id`, `event_id`, `status` `pending|delivered|failed|exhausted`, `attempts`,
-  `next_retry_at`, `response_status`).
-- Delivery worker (in-process timer table-poll loop — no external queue): HMAC-signed POSTs,
-  exponential backoff, dead-letter after N attempts; manual redelivery endpoint.
-- Replay tooling: re-dispatch events in a seq range to rebuild a projection or re-fire
-  webhooks (idempotent consumers are a documented requirement for subscribers).
+Status: **pulled forward** — decided 2026-12 to land the subscription/delivery layer
+alongside the Phase 0 event scaffold instead of waiting for this phase. Phase 0 ships the
+durable `domain_events` log, the post-commit bus, and the channel consumers (SSE stream,
+webhook enqueue trigger). The subscription/delivery decisions below are settled — do not
+re-litigate them:
+
+- **Payloads are notification-only** (entity id + type + seq). Webhook consumers refetch
+  state through the normal API; the delivery is a pointer, not a data dump.
+- **Subscriptions are workspace-scoped** and managed under a `webhook:manage` permission
+  (admin-granted). A subscription is `url` + `secret` + `event_types` filter (empty = all)
+  + `is_active`.
+- **Delivery is table-driven, no external queue.** Each committed event inserts one
+  `webhook_deliveries` row per matching active subscription (`pending`). A worker polls due
+  deliveries (~5s), triggered immediately by the post-commit bus for low latency.
+- **Signed delivery.** POSTs carry `X-RM-Signature: t=<unix ts>,v1=<hex hmac-sha256>` over
+  `timestamp.body`, computed from the subscription secret in memory. Secrets are encrypted
+  at rest (AES-256-GCM, key from `WEBHOOK_ENCRYPTION_KEY` in `.env`) — the signer needs the
+  plaintext; hashing only works for verifying *inbound* secrets.
+- **Retries.** Exponential backoff (~1m / 5m / 30m / 2h), dead-letter after 5 attempts,
+  manual redelivery endpoint. `(subscription_id, event_seq)` is unique on deliveries, so
+  redelivery is idempotent.
+- **Delivery payload envelope**: `{ id (seq), type, workspaceId, occurredAt, payload }` —
+  the same shape SSE clients receive.
+
+Remaining in this phase (not pulled forward): retention policy for `domain_events`, replay
+tooling that re-dispatches a seq range (to rebuild a projection or re-fire webhooks —
+idempotent consumers are a documented requirement), subscription secret rotation, and the
+first real integration consumers (printers, aggregators).
 
 ### 2. Customers & loyalty (scope 107)
 

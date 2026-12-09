@@ -317,7 +317,10 @@ Permissions are namespaced strings (`resource:action` / `resource:sub:action`) d
 - `organizationPermissions` — keyed by organization role, kept in sync with the `organization_roles`
   enum. `owner` has the full grant list; `admin` grants `organization:user:create` only;
   `member` exists as a key with an empty list.
-- `workspacePermissions` — keyed by workspace role (`admin`, `member`). Only `admin` has grants.
+- `workspacePermissions` — keyed by workspace role (`admin`, `member`). `admin` holds the
+  workspace-management strings plus the full pre-declared domain catalog; `member` currently
+  holds one read grant (`activity:read`, the workspace activity feed) and is tuned per phase
+  as domains land.
 - `checkLevelPermissions({ level, permission, organizationRole, workspaceRole })` checks at
   `organization`, `workspace`, or `organizationWorkspace` level (the last grants when **either**
   level grants it, since organization owners implicitly reach every workspace). It returns `false`
@@ -359,6 +362,9 @@ Enforcement status:
   `PATCH|DELETE /workspace/catalog/tax-classes/{taxClassId}`) enforce `catalog:read` /
   `catalog:tax:create` / `catalog:tax:update` / `catalog:tax:delete` at
   `organizationWorkspace` level, addressed only through the `x-workspace-id` header.
+- `GET /workspace/activity` (the workspace activity feed, served by `ActivityLogsService`)
+  enforces `activity:read` at `organizationWorkspace` level; every workspace role holds that
+  grant, so any member of the workspace can read its audit context.
 - The organization member routes are guarded by ownership rather than permission strings:
   `PATCH|DELETE /organizations/{id}/members/{memberId}` are owner-only and refuse self
   role-change/self-removal; `GET /organizations/{id}/members` is readable by members, with

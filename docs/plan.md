@@ -155,8 +155,16 @@ Captured here so they are revisited deliberately, not silently:
   correct tenancy). A shared org-level catalog with per-workspace price overrides (scope items
   7–8 in `docs/product-scope.md`) is a later extension once the workspace-local model is proven.
 - **Event store.** Phase 0 introduces an in-process bus plus an append-only `domain_events`
-  table written on the mutation's transaction; Phase 9 decides retention, replay, and webhook
-  fan-out semantics on top of it.
+  table written on the mutation's transaction. Decided 2026-12: payloads are
+  **notification-only** (entity id keyed per entity + type + seq — no diffs, no rows);
+  consumers refetch state through normal GET endpoints and the workspace activity feed.
+  Event types mirror the audit action vocabulary as dotted `domain.entity.action` strings
+  (`catalog.category.created`). The subscription/delivery channels are pulled forward from
+  Phase 9 into the Phase 0 window: webhook subscriptions (workspace-scoped, signed HMAC
+  delivery, table-driven worker with retries) and an SSE stream (cursor-based reconnect via
+  `since=seq`). Phase 9 retains retention, replay tooling, and the first integration
+  consumers. `docs/plan/00-foundations.md` § 5 and `docs/plan/09-platform-integrations.md`
+  § 1 carry the full decisions.
 - **Report materialization.** Phase 8 starts with SQL aggregates/views over normalized tables
   and only introduces materialized projections if volume demands it.
 - **Staff identity.** Phase 7 introduces workspace-local `staff_profiles` (optionally without a

@@ -134,6 +134,7 @@ workspace `admin`) and workspace `admin`s pass; workspace `member`s get 403 unti
 
 | Method | Path | Description |
 | --- | --- | --- |
+| GET | `/workspace/activity` | The active workspace's activity feed (audit rows), id-descending; filterable to one entity via `?entityType=&entityId=` and paginated with `?before=` (last-seen id from the previous page) + `?limit=` (default 50, max 100). The human-readable context clients fetch after receiving a domain event notification. Organization-level audit rows (`workspace_id` null) never appear. Permission `activity:read` — every workspace role holds it. |
 | GET | `/workspace/catalog/categories` | The active workspace's menu categories, position ordered, archived included (back-office read). Permission `catalog:read`. |
 | POST | `/workspace/catalog/categories` | Create a category, appended at max position + 1 → 201 `{ category }`; writes a `catalog_category.created` audit row. Permission `catalog:category:create`; 409 when the name is already used in the workspace. |
 | PATCH | `/workspace/catalog/categories/reorder` | Rewrite positions from a full ordered id list (`{ categoryIds }`) → 200 `{ categories }` in the new order; one `catalog_category.updated` audit row per moved category. Permission `catalog:category:update`; 409 when the list does not match the workspace's categories. |

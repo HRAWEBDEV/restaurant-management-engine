@@ -76,17 +76,55 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 
 ### 5. Domain events scaffold
 
-- `src/events/`: typed `DomainEvent { id, seq, workspaceId, type, payload, actor, occurredAt }`,
-  an in-process publisher (`publish(event)`), and a subscriber registry (`subscribe(type, fn)`).
-  Keep it dumb — no queue, no outbox yet.
-- New `domain_events` table (`src/db/schemas/domainEvents.ts`): append-only,
-  `bigserial` seq ordering key, `workspace_id` FK, `organization_id` FK, `type` varchar,
-  `payload` jsonb, `actor_user_id` (nullable), `occurred_at` timestamptz, indexed on
-  `(workspace_id, seq)` and `(type, seq)`. Written **on the mutation's transaction**, mirroring
-  `ActivityLogger` usage.
-- Relationship to `activity_logs`: audit = human-readable, diff-rendered; events = machine
-  payloads for projections (kitchen tickets, depletion, reports). Both are written by the same
-  mutation. Document this split in `docs/data-model.md`.
+Decisions (settled 2026-12 against the notify-then-fetch consumer model):
+
+- **Events are notifications, not state dumps.** `payload` carries only the entity id,
+  keyed per entity (`categoryId`, `itemId`, `tableId`, …). Clients refetch the entity
+  through its normal GET endpoint and read the activity feed for "who changed it and what
+  moved". This keeps payloads stable, avoids mirroring API response shapes inside events,
+  and lets different clients (POS, KDS, dashboard) apply their own consume policy.
+- **Same action vocabulary as audit.** Event types are dotted lowercase
+  `domain.entity.action` (`catalog.category.created|updated|archived`), mirroring the
+  `defineActivity` actions so audit rows and events stay in lockstep.
+
+Work items:
+
+- `src/events/`:
+  - A typed event-type registry (the `defineActivity` pattern — literal action unions per
+    domain, so typos fail at compile time) and `DomainEvent { seq, organizationId,
+    workspaceId, type, payload, actorUserId, occurredAt }`.
+  - `EventLogger` service (mirrors `ActivityLogger`: constructor takes `DBExecutor`) that
+    inserts the `domain_events` row and returns it, on the caller's transaction.
+  - A post-commit in-process bus: `subscribe(fn)` / `dispatch(event)`, fire-and-forget with
+    error logging — consumers (SSE fan-out, webhook enqueue) must never fail a domain
+    mutation. Services call `dispatch` only after the transaction commits.
+- New `domain_events` table (`src/db/schemas/domainEvents.ts`): append-only (no
+  `trackChanges`), `bigserial` seq ordering key, `organization_id` FK (cascade),
+  `workspace_id` FK (cascade, NOT NULL — every operational event is workspace-scoped),
+  `type` varchar(64), `payload` jsonb, `actor_user_id` text FK (nullable), `occurred_at`
+  timestamptz, indexed on `(workspace_id, seq)` and `(type, seq)`. Written **on the
+  mutation's transaction**, alongside the `ActivityLogger` row.
+- Relationship to `activity_logs` (document in `docs/data-model.md`): audit = human-readable
+  diff + rendered summary, always written; events = machine notification, written for
+  operational entities. One mutation writes both when both apply — same transaction, no
+  shared code path beyond the actor/tenant inputs.
+- Channel consumers pulled forward from Phase 9 (see `09-platform-integrations.md` § 1): the
+  post-commit bus fans out to the SSE registry and triggers the webhook delivery worker.
+  Phase 1+ domains only emit; the channels are already listening.
+
+### 5b. Activity feed read endpoint
+
+The notify-then-fetch model needs a read path for audit context — events say *what changed*;
+the feed answers *who changed it and what moved*. Activity logs are currently write-only.
+
+- `ActivityLogsService` (`src/services/activityLogsService.ts`): id-descending feed scoped
+  by `workspace_id`, with optional `entityType` / `entityId` filters and cursor pagination
+  (`before=` last-seen id, `limit=`).
+- `GET /workspace/activity` — workspace-scoped route mounted after both tenant middlewares;
+  any workspace member may read (read-equivalent permission, `activity:read`). The
+  org-level feed is a later extension, not in this iteration.
+- Served by the existing `(workspace_id, id desc)` and `(entity_type, entity_id, id desc)`
+  indexes — no new indexes required.
 
 ### 6. Workspace settings for money & time
 
@@ -107,11 +145,15 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 
 - New `defineActivity` definitions: `workspaceActivity` gains currency/timezone fields if
   settings land as columns; no other audit changes.
-- First consumer of `domain_events` is Phase 1 (catalog events); the scaffold ships with a
-  self-test (publish → row visible) instead of a domain consumer.
+- The first event producers are the already-landed catalog mutations (categories, tax
+  classes): each mutation transaction writes its audit row plus a notification-only
+  `domain_events` row, then dispatches post-commit. The scaffold ships with a self-test
+  (publish → row visible, rollback → row gone) and the channel consumers (SSE registry,
+  webhook enqueue trigger) as its first subscribers.
 
 ## API surface
 
+- `GET /workspace/activity` — the workspace activity feed (work item 5b).
 - Possibly one new endpoint if ownership transfer is implemented:
   `POST /organizations/{id}/transfer-ownership` (owner-only). Otherwise no new endpoints — this
   phase is machinery, not surface.
@@ -123,7 +165,13 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 - `requireWorkspaceContext` throws without the middleware, matches path-param organization ids.
 - Permission behavior tests: `checkLevelPermissions` / `requireLevelPermissions` with role inputs
   derived from the catalogs (never assertions on the WIP grant lists).
-- `domain_events` insertion on a sample transactional service; rollback removes the event row.
+- `domain_events` insertion on a sample transactional service; rollback removes the event row;
+  payload stays notification-only (entity id, no diffs/rows); the event type is validated
+  against the typed registry.
+- Post-commit bus: `dispatch` reaches registered subscribers; a throwing subscriber is logged
+  and never fails the mutation.
+- Activity feed: workspace scoping (foreign workspace rows never leak), entity filters,
+  cursor pagination (`before=` returns the next page, not the first), and route-level 401/403.
 - Workspace settings validation (currency format, timezone accepted by `Intl`).
 - Factories round-trip in a real test file.
 
@@ -135,6 +183,8 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 - [ ] Remaining `docs/data-model.md` § Known gaps closed: missing indexes added, the
       at-least-one-owner invariant enforced.
 - [ ] `domain_events` table migrated; scaffold published/subscribe works in a transaction test.
+- [ ] Activity feed endpoint live (`GET /workspace/activity`) with tests; catalog mutations
+      emit their first `domain_events` rows.
 - [ ] Workspace currency/timezone/business-day settings exist and are validated.
 - [x] Test factories exist and are used by at least one existing suite.
 - [ ] `bun run typecheck` and `bun run test` pass; `docs/data-model.md` / `docs/api.md` updated.

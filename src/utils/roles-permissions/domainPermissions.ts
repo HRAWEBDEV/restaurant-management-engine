@@ -119,6 +119,13 @@ const laborPermissions = [
 const reportPermissions = ["report:read"] as const;
 
 /**
+ * Activity feed reads are granted to every workspace role: the feed is the
+ * audit context for workspace-scoped events (an event says what changed, the
+ * feed answers who changed it), so any member of the workspace can read it.
+ */
+const activityPermissions = ["activity:read"] as const;
+
+/**
  * The domain catalog grouped by permission namespace, keyed so the group name
  * and the permission prefix always agree (tested in __tests__/permissions).
  */
@@ -132,6 +139,7 @@ const workspaceDomainPermissions = {
   staff: staffPermissions,
   labor: laborPermissions,
   report: reportPermissions,
+  activity: activityPermissions,
 } as const;
 
 type WorkspaceDomain = keyof typeof workspaceDomainPermissions;
