@@ -20,6 +20,8 @@ import { eventsRoutes } from "./routes/events";
 import { webhooksRoutes } from "./routes/webhooks";
 import { catalogCategoriesRoutes } from "./routes/catalogCategories";
 import { taxClassesRoutes } from "./routes/taxClasses";
+import { kitchenStationsRoutes } from "./routes/kitchenStations";
+import { menuItemsRoutes } from "./routes/menuItems";
 import { organizationsRoutes } from "./routes/organizations";
 import { usersRoutes } from "./routes/users";
 import { workspacesRoutes } from "./routes/workspaces";
@@ -112,6 +114,8 @@ apiV1Routes.use(workspaceRoleMiddleware);
 // truth) and requireLevelPermissions enforces the catalog grants.
 apiV1Routes.route("/", catalogCategoriesRoutes);
 apiV1Routes.route("/", taxClassesRoutes);
+apiV1Routes.route("/", kitchenStationsRoutes);
+apiV1Routes.route("/", menuItemsRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read

@@ -19,9 +19,27 @@ const catalogTaxClassEventTypes = [
   "catalog.tax_class.deleted",
 ] as const;
 
+const catalogKitchenStationEventTypes = [
+  "catalog.station.created",
+  "catalog.station.updated",
+  "catalog.station.deleted",
+] as const;
+
+const catalogMenuItemEventTypes = [
+  "catalog.item.created",
+  "catalog.item.updated",
+  "catalog.item.archived",
+  // The 86 switch: sold_out / restocked are the availability transitions
+  // ordering channels subscribe to (scope items 10–11).
+  "catalog.item.sold_out",
+  "catalog.item.restocked",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
+  ...catalogKitchenStationEventTypes,
+  ...catalogMenuItemEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -38,6 +56,8 @@ export type { DomainEventType };
 export {
   catalogCategoryEventTypes,
   catalogTaxClassEventTypes,
+  catalogKitchenStationEventTypes,
+  catalogMenuItemEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

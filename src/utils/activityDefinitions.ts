@@ -1,5 +1,7 @@
 import type { TaxClass } from "../db/schemas/taxClasses";
 import type { CatalogCategory } from "../db/schemas/catalogCategories";
+import type { KitchenStation } from "../db/schemas/kitchenStations";
+import type { MenuItem } from "../db/schemas/menuItems";
 import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
@@ -145,6 +147,54 @@ const taxClassActivity = defineActivity<TaxClass>()({
 type TaxClassActivityAction = (typeof taxClassActivity)["actions"][number];
 
 /**
+ * Audit definition for kitchen stations. Stations are hard-deleted (menu
+ * items lose their routing via the set-null FK), hence the `deleted` verb.
+ */
+const kitchenStationActivity = defineActivity<KitchenStation>()({
+  entityType: "kitchen_station",
+  actions: ["created", "updated", "deleted"],
+  diff: ["name"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} kitchen station${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type KitchenStationActivityAction =
+  (typeof kitchenStationActivity)["actions"][number];
+
+/**
+ * Audit definition for menu items. Deletions are archives
+ * (`is_active = false`), hence the `archived` verb; the 86 (sold out)
+ * switch records as `sold_out` / `restocked` so the feed and events show
+ * the availability transitions orders care about.
+ */
+const menuItemActivity = defineActivity<MenuItem>()({
+  entityType: "menu_item",
+  actions: ["created", "updated", "archived", "sold_out", "restocked"],
+  diff: [
+    "name",
+    "description",
+    "image",
+    "basePrice",
+    "categoryId",
+    "taxClassId",
+    "stationId",
+    "isActive",
+    "isSoldOut",
+    "soldOutUntil",
+  ],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} menu item${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type MenuItemActivityAction = (typeof menuItemActivity)["actions"][number];
+
+/**
  * Audit definition for webhook subscriptions. The summary names the target
  * host so a feed stays readable; the signing secret is never part of the
  * diff — its ciphertext changes on every rotation and carries no readable
@@ -180,6 +230,8 @@ export type {
   WorkspaceMemberActivityAction,
   CatalogCategoryActivityAction,
   TaxClassActivityAction,
+  KitchenStationActivityAction,
+  MenuItemActivityAction,
   WebhookSubscriptionActivityAction,
 };
 export {
@@ -190,5 +242,7 @@ export {
   workspaceMemberActivity,
   catalogCategoryActivity,
   taxClassActivity,
+  kitchenStationActivity,
+  menuItemActivity,
   webhookSubscriptionActivity,
 };

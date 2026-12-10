@@ -249,8 +249,9 @@ the same executor as the mutation; the committed row is dispatched on the in-pro
 bus (`src/events/bus.ts`) only after the transaction commits, so a rollback removes the row and
 no consumer ever sees it. Bus consumers — the SSE registry fan-out and the webhook enqueue — are
 registered explicitly at startup (`src/events/channels.ts`), never as import side effects. The
-first producers are the catalog mutations (categories, tax classes); each mutation writes its
-audit row plus its event row on the same transaction.
+producers are the catalog mutations (categories, tax classes, kitchen stations, and menu items —
+including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked`); each mutation
+writes its audit row plus its event row on the same transaction.
 
 ### `webhook_subscriptions` — `webhookSubscriptions.ts`
 
@@ -371,6 +372,79 @@ writes its `tax_class` audit row on the same transaction. Mounted at
 at `organizationWorkspace` level (`catalog:read`, `catalog:tax:create` / `:update` /
 `:delete`).
 
+### `kitchen_stations` — `kitchenStations.ts`
+
+Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). A named prep station menu
+items can be routed to; routing rules extend this in Phase 5 (kitchen).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `workspace_id` | `uuid` not null → `workspaces.id` | `ON DELETE CASCADE`; plain single-column FK — the workspace already pins the organization |
+| `name` | `varchar(100)` not null | |
+| `position` | `integer` not null default `0` | Sort order within the workspace |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Unique: `(workspace_id, name)`; the unique index also serves lookups by `workspace_id` alone.
+Served by `KitchenStationsService` (`src/services/kitchenStationsService.ts`): `getKitchenStations`
+(position order), `getKitchenStationById` (workspace-scoped), `createStation` (appends at max
+position + 1, name conflict → `ConflictError`), `updateStation` (name only; no-change returns
+the current row), `deleteStation` (hard delete — menu items routed to the station lose their
+routing through the set-null FK). Every mutation writes its `kitchen_station` audit row and a
+`catalog.station.*` event row on the same transaction. Mounted at
+`/api/v1/workspace/catalog/stations...` (header-addressed workspace), permission-checked at
+`organizationWorkspace` level (`catalog:read`, `catalog:station:create` / `:update` /
+`:delete`).
+
+### `menu_items` — `menuItems.ts`
+
+Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). The sellable unit: price in
+integer minor units, an optional category/tax class/station, an image asset, and the 86
+(sold-out) switch with optional auto-expiry. Variants, modifier groups, and availability
+windows are later Phase 1 units and will reference this table.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `workspace_id` | `uuid` not null → `workspaces.id` | `ON DELETE CASCADE`; plain single-column FK — the workspace already pins the organization |
+| `category_id` | `uuid` → `catalog_categories.id` | Nullable; `ON DELETE SET NULL` (categories are archived in practice, this only guards hard deletes) |
+| `name` | `varchar(100)` not null | Not unique per workspace — two categories may sell distinguishable items under the same display name; clients address items by id |
+| `description` | `text` | |
+| `image` | `text` | Stored asset path under `static/workspaces/{workspaceId}/items` |
+| `base_price` | `integer` not null | Minor units (e.g. `1250` = $12.50); validated ≥ 0 — variant/modifier deltas apply on top at resolution time (later Phase 1 units) |
+| `tax_class_id` | `uuid` → `tax_classes.id` | Nullable; `ON DELETE SET NULL`. Null means the workspace's default tax class applies |
+| `station_id` | `uuid` → `kitchen_stations.id` | Nullable; `ON DELETE SET NULL` — deleting a station clears the item's routing |
+| `is_active` | `boolean` not null default `true` | Archive flag — deletion is archive, rows stay referenceable by future orders |
+| `is_sold_out` | `boolean` not null default `false` | The 86 switch |
+| `sold_out_until` | `timestamptz` | Optional auto-expiry: once passed, the item is orderable again without any write |
+| `position` | `integer` not null default `0` | Sort order within the category bucket (null category = its own bucket) |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Index: `(workspace_id, position)` for the listing. Item names are deliberately **not** unique
+per workspace (see `name` above) — the plan's name-space uniques cover categories, tax
+classes, and stations only. `insertMenuItemSchema` omits `workspaceId` (header-resolved),
+`image` (multipart route only), `isActive`/`isSoldOut`/`soldOutUntil` (archive + sold-out
+transitions are separate operations), and `position` (server-appended).
+`updateMenuItemSchema` picks the mutable business fields
+(`{ name, description, basePrice, categoryId, taxClassId, stationId, isActive }`); a null
+category/tax class/station id clears the reference.
+
+Served by `MenuItemsService` (`src/services/menuItemsService.ts`): `getMenuItems`
+(filters: `categoryId`, `active`, `q` name search; `limit`/`offset` pagination capped at 100,
+`total` = unpaginated match count), `getMenuItemById` (workspace-scoped), `createMenuItem`
+(appends within the category bucket; a category/tax class/station id from another workspace →
+`NotFoundError`), `updateMenuItem`, `updateMenuItemImage` (returns the previous path so the
+route removes the replaced file), `archiveMenuItem` (delete = archive; idempotent),
+`setSoldOut` (optional `until`; re-marking with the same expiry is a no-op) and
+`restockMenuItem` (idempotent). Every mutation writes its `menu_item` audit row and a
+notification-only `catalog.item.*` event row on the same transaction — `sold_out` /
+`restocked` are the 86 propagation hooks ordering channels subscribe to. A referenced
+category/tax class/station must belong to the same workspace (service-level check; a foreign
+id is indistinguishable from a missing one and reported as not found). Mounted at
+`/api/v1/workspace/catalog/items...` (header-addressed workspace), permission-checked at
+`organizationWorkspace` level (`catalog:read`, `catalog:item:create` / `:update` / `:delete`;
+the image PUT and the sold-out toggle both need `catalog:item:update`).
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -385,6 +459,11 @@ at `organizationWorkspace` level (`catalog:read`, `catalog:tax:create` / `:updat
 | `workspaces` → `workspace_members` | 1:N | cascade (composite with `organization_id`) |
 | `workspaces` → `catalog_categories` | 1:N | cascade |
 | `workspaces` → `tax_classes` | 1:N | cascade |
+| `workspaces` → `kitchen_stations` | 1:N | cascade |
+| `workspaces` → `menu_items` | 1:N | cascade |
+| `catalog_categories` → `menu_items` (as category) | 1:N | set null |
+| `tax_classes` → `menu_items` (as tax class) | 1:N | set null |
+| `kitchen_stations` → `menu_items` (as station) | 1:N | set null |
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |
@@ -463,6 +542,17 @@ Enforcement status:
   `PATCH|DELETE /workspace/catalog/tax-classes/{taxClassId}`) enforce `catalog:read` /
   `catalog:tax:create` / `catalog:tax:update` / `catalog:tax:delete` at
   `organizationWorkspace` level, addressed only through the `x-workspace-id` header.
+- The workspace-scoped kitchen station routes (`GET|POST /workspace/catalog/stations`,
+  `PATCH|DELETE /workspace/catalog/stations/{stationId}`) enforce `catalog:read` /
+  `catalog:station:create` / `catalog:station:update` / `catalog:station:delete` at
+  `organizationWorkspace` level, addressed only through the `x-workspace-id` header.
+- The workspace-scoped menu item routes (`GET|POST /workspace/catalog/items`,
+  `GET|PATCH|DELETE /workspace/catalog/items/{itemId}`,
+  `PUT /workspace/catalog/items/{itemId}/image`,
+  `POST|DELETE /workspace/catalog/items/{itemId}/sold-out`) enforce `catalog:read` /
+  `catalog:item:create` / `catalog:item:update` / `catalog:item:delete` at
+  `organizationWorkspace` level (the image PUT and the sold-out toggle both check
+  `catalog:item:update`), addressed only through the `x-workspace-id` header.
 - `GET /workspace/activity` (the workspace activity feed, served by `ActivityLogsService`)
   enforces `activity:read` at `organizationWorkspace` level; every workspace role holds that
   grant, so any member of the workspace can read its audit context.
@@ -636,7 +726,8 @@ Definitions live in `src/utils/activityDefinitions.ts`, built with `defineActivi
 typed so the `diff` allowlist references real entity fields and a typo in `action` fails at compile
 time. Defined today: `organizationActivity`, `workspaceActivity`, `organizationInvitationActivity`,
 `organizationMemberActivity`, `workspaceMemberActivity`, `catalogCategoryActivity`,
-`taxClassActivity`, and `webhookSubscriptionActivity` (diffs over their mutable fields).
+`taxClassActivity`, `kitchenStationActivity`, `menuItemActivity` (actions include the 86 verbs
+`sold_out` / `restocked`), and `webhookSubscriptionActivity` (diffs over their mutable fields).
 
 Current writers: `OrganizationsService.updateOrganization` (`organization.updated`, also fired by
 the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`workspace.created` /
@@ -648,8 +739,11 @@ the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`works
 (`invitation.created` / `invitation.revoked` / `invitation.accepted` + `member.created`),
 `CatalogCategoriesService.createCategory` / `updateCategory` / `archiveCategory` /
 `reorderCategories` (`catalog_category.created` / `.updated` / `.archived`; reorder writes one
-`updated` row per moved category), `TaxClassesService` mutations, and `WebhooksService`
-subscription mutations (`webhook_subscription.created` / `.updated` / `.deleted`).
+`updated` row per moved category), `TaxClassesService` mutations, `KitchenStationsService`
+mutations (`kitchen_station.created` / `.updated` / `.deleted`), `MenuItemsService` mutations
+(`menu_item.created` / `.updated` / `.archived` / `.sold_out` / `.restocked`), and
+`WebhooksService` subscription mutations (`webhook_subscription.created` / `.updated` /
+`.deleted`).
 
 ## Audit vs events
 
@@ -727,9 +821,12 @@ explicit joins are the convention, not debt to pay down.
    `use(...)` lines); the workspace-scoped catalog category routes are the first consumers of
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
-2. **Operational data is only starting to land.** `catalog_categories` and `tax_classes` are
-   the first workspace-scoped domain tables, both served and mounted
-   (`CatalogCategoriesService` at `/api/v1/workspace/catalog/categories...`,
-   `TaxClassesService` at `/api/v1/workspace/catalog/tax-classes...`). The remaining Phase 1
-   catalog tables and later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
+2. **Operational data is only starting to land.** `catalog_categories`, `tax_classes`,
+   `kitchen_stations`, and `menu_items` are the workspace-scoped domain tables served and
+   mounted (`CatalogCategoriesService` at `/api/v1/workspace/catalog/categories...`,
+   `TaxClassesService` at `/api/v1/workspace/catalog/tax-classes...`,
+   `KitchenStationsService` at `/api/v1/workspace/catalog/stations...`,
+   `MenuItemsService` at `/api/v1/workspace/catalog/items...`). The remaining Phase 1
+   catalog tables (variants, modifier groups, availability windows, the composite menu
+   read) and later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
    FK as each phase lands (`docs/plan/`).

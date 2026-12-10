@@ -23,7 +23,8 @@ The tenancy foundation is built; the operational domains below are scoped but no
 | Audit log | **Built (partial writers)** | `activity_logs` + `ActivityLogger`; organization/workspace/member/invitation mutations audited |
 | Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, and invitation routes |
 | Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog category/tax class mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
-| Catalog, Floor, Orders, Kitchen, Inventory, Staff, Payments, Reporting | **Planned** | See capabilities below |
+| Catalog | **In progress** | Categories, tax classes, kitchen stations, and menu items built (CRUD, images, 86 sold-out with auto-expiry, audit + events); variants, modifier groups, availability windows, and the composite POS menu read pending (`docs/plan/01-catalog.md`) |
+| Floor, Orders, Kitchen, Inventory, Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities
 
