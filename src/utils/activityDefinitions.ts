@@ -15,6 +15,9 @@ import type { Supplier } from "../db/schemas/suppliers";
 import type { PurchaseOrder } from "../db/schemas/purchaseOrders";
 import type { StockCount } from "../db/schemas/stockCounts";
 import type { ParLevel } from "../db/schemas/parLevels";
+import type { Section } from "../db/schemas/sections";
+import type { Table } from "../db/schemas/tables";
+import type { Reservation } from "../db/schemas/reservations";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
 import type { Organization } from "../db/schemas/organizations";
@@ -469,6 +472,98 @@ const parLevelActivity = defineActivity<ParLevel>()({
 
 type ParLevelActivityAction = (typeof parLevelActivity)["actions"][number];
 
+/**
+ * Audit definition for floor sections. Deletions are archives
+ * (`is_active = false`), hence the `archived` verb; `position` is in the
+ * diff so reorder moves are captured.
+ */
+const sectionActivity = defineActivity<Section>()({
+  entityType: "floor_section",
+  actions: ["created", "updated", "archived"],
+  diff: ["name", "position", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} section${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type SectionActivityAction = (typeof sectionActivity)["actions"][number];
+
+/**
+ * Audit definition for floor tables. Deletions are archives
+ * (`is_active = false`); the state-machine verbs `seated` and
+ * `state_changed` record live-state moves (the full transition trail lives
+ * in `table_state_history`), and `merged` / `split` record the structural
+ * changes — the other side of each lives outside the row, so those
+ * summaries are caller-supplied.
+ */
+const tableActivity = defineActivity<Table>()({
+  entityType: "floor_table",
+  actions: [
+    "created",
+    "updated",
+    "archived",
+    "seated",
+    "state_changed",
+    "merged",
+    "split",
+  ],
+  diff: [
+    "name",
+    "seatCount",
+    "sectionId",
+    "posX",
+    "posY",
+    "state",
+    "mergedIntoId",
+    "isActive",
+  ],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} table${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type TableActivityAction = (typeof tableActivity)["actions"][number];
+
+/**
+ * Audit definition for reservations. The actions are the lifecycle
+ * transitions themselves (status is in the diff too, so the feed shows both
+ * the verb and the exact state change); the assigned table is caller-named
+ * in the seated summary since it lives outside the reservation row.
+ */
+const reservationActivity = defineActivity<Reservation>()({
+  entityType: "reservation",
+  actions: [
+    "created",
+    "updated",
+    "confirmed",
+    "seated",
+    "cancelled",
+    "no_show",
+    "deleted",
+  ],
+  diff: [
+    "guestName",
+    "guestPhone",
+    "partySize",
+    "scheduledFor",
+    "status",
+    "tableId",
+    "notes",
+  ],
+  summarize: ({ action, actor, before, after }) => {
+    const guest = after?.guestName ?? before?.guestName;
+
+    return `${actor} ${action} reservation${guest ? ` for "${guest}"` : ""}`;
+  },
+});
+
+type ReservationActivityAction =
+  (typeof reservationActivity)["actions"][number];
+
 export type {
   WorkspaceActivityAction,
   OrganizationActivityAction,
@@ -492,6 +587,9 @@ export type {
   PurchaseOrderActivityAction,
   StockCountActivityAction,
   ParLevelActivityAction,
+  SectionActivityAction,
+  TableActivityAction,
+  ReservationActivityAction,
 };
 export {
   workspaceActivity,
@@ -516,4 +614,7 @@ export {
   purchaseOrderActivity,
   stockCountActivity,
   parLevelActivity,
+  sectionActivity,
+  tableActivity,
+  reservationActivity,
 };

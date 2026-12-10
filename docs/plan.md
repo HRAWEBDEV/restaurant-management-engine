@@ -32,8 +32,14 @@ Built and wired today (see `docs/architecture.md`, `docs/data-model.md`, `docs/a
   with additive partial receives, versioned recipes with cost snapshots, modifier depletion
   links, and physical stock counts with variance adjustments. `InventoryMovementsService.
   recordMovement` is the single ledger writer — the seam Phase 4's depletion subscriber calls.
+- **Phase 3 complete — the floor** (M4): sections, tables with the service-enforced state
+  machine (free → seated → ordered → bill_requested → dirty → free, plus the `seated → free`
+  walk-out edge) over an append-only `table_state_history`, the saved grid layout, walk-in
+  seating, merge/split with grid hiding, and reservations (create/confirm/cancel/no-show/
+  seat with capacity override) whose seat drives the table's `free → seated` edge on the
+  same transaction.
 
-Phases 3-8 (floor, orders, kitchen, payments, staff, reporting) are next;
+Phases 4-8 (orders, kitchen, payments, staff, reporting) are next;
 Phase 9's subscription/delivery layer already shipped with the events scaffold.
 
 ## Target

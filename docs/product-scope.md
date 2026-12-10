@@ -25,7 +25,8 @@ The tenancy foundation is built; the operational domains below are scoped as sho
 | Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog and inventory mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
 | Catalog | **Built** | Full menu management: categories, tax classes, kitchen stations, items (images, 86 sold-out with auto-expiry), variants with one default per item, modifier groups with selection rules + nesting, item attachments, availability windows with overnight wrap and seasonal scoping, pure price/availability resolution helpers, and the composite `GET /workspace/catalog/menu` POS read (see `docs/data-model.md` / `docs/api.md`) |
 | Inventory & Recipes | **Built (depletion wired in Phase 4)** | Ingredients with base units, explicit unit conversions, the append-only stock movement ledger with the on-hand projection and below-par report, waste/manual adjustments, suppliers, purchase orders with additive receives, versioned recipes with cost snapshots, modifier depletion links, and physical stock counts with variance adjustments (see `docs/data-model.md` / `docs/api.md`) |
-| Floor, Orders, Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
+| Floor | **Built** | Sections, tables with the live state machine (`free → seated → ordered → bill_requested → dirty → free`, plus the `seated → free` walk-out edge) and append-only state history, saved grid layout, walk-in seating, merge/split with grid hiding, and reservations (create/confirm/cancel/no-show/seat with capacity override) — the `ordered` / `bill_requested` edges arrive with Phases 4/6 (see `docs/data-model.md` / `docs/api.md`) |
+| Orders, Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities
 
@@ -48,6 +49,13 @@ The tenancy foundation is built; the operational domains below are scoped as sho
 15. Version menu changes with effective dates.
 
 ### Floor
+
+Built (Phase 3): sections/tables/capacity, the table state machine with append-only
+state history, walk-in seating, reservations (create/confirm/cancel/no-show/seat with
+capacity override), merge/split, and the saved grid layout. Transfer tables between
+servers (22) and server-to-section assignment (24) land with Phase 7 (staff); transfer
+items between tables and checks (23) with Phase 4 (orders); turn-time tracking (25) is a
+Phase 8 read over `table_state_history`.
 
 16. Manage tables, sections, and capacity.
 17. Model table state: free, seated, ordered, bill requested, dirty, free.

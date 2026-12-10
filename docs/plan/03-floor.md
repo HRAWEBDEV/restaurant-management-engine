@@ -1,6 +1,6 @@
 # Phase 3 — Floor
 
-Status: **planned** · Depends on: Phase 0 (independent of Phases 1–2) · Milestone: **M4 — floor operable**
+Status: **complete (2026-12-10)** · Depends on: Phase 0 (independent of Phases 1–2) · Milestone: **M4 — floor operable**
 
 ## Goal
 
@@ -96,8 +96,25 @@ Events emitted: `floor.table.seated`, `floor.table.state_changed`,
 
 ## Definition of done
 
-- [ ] Four tables migrated; state history append-only.
-- [ ] State machine enforced service-side with history + events on each transition.
-- [ ] Floor grid, walk-in seating, reservations (confirm/cancel/no-show/seat) all live.
-- [ ] Tests green, typecheck clean; docs (`data-model`, `api`, `product-scope` status: Floor →
+- [x] Four tables migrated; state history append-only.
+- [x] State machine enforced service-side with history + events on each transition.
+- [x] Floor grid, walk-in seating, reservations (confirm/cancel/no-show/seat) all live.
+- [x] Tests green, typecheck clean; docs (`data-model`, `api`, `product-scope` status: Floor →
       **Built**) updated.
+
+Build notes (2026-12-10, deviations from the doc as written):
+
+- The reservation-seat flow runs in **one transaction** that drives both state machines —
+  the table's `free → seated` edge (history, `floor_table.seated` audit row,
+  `floor.table.seated` event) and the reservation's move to `seated` — so a failure rolls
+  the whole seat back.
+- Table and section deletion are **archives** (`is_active = false`), matching the catalog
+  conventions; reservations hard-delete (planning records). Archiving is refused while a
+  table is not free or is a merge parent.
+- Extra events beyond the doc's list, mirroring the audit vocabulary:
+  `floor.table.created/updated/archived/merged/split`,
+  `floor.reservation.updated/no_show/deleted`, `floor.section.*`.
+- `table_state_history.order_id` is a plain uuid column; the FK lands with Phase 4's
+  orders table.
+- Layout saves and merge/split write one history row per affected child and one event per
+  affected table; unchanged layout coordinates write nothing.

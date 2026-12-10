@@ -112,6 +112,39 @@ const inventoryStockCountEventTypes = [
   "inventory.stock_count.completed",
 ] as const;
 
+// Floor sections: lifecycle only (deletions are archives).
+const floorSectionEventTypes = [
+  "floor.section.created",
+  "floor.section.updated",
+  "floor.section.archived",
+] as const;
+
+// Floor tables: lifecycle plus the live-state verbs — seated is the walk-in
+// edge ordering flows consume, state_changed covers every other transition
+// (the ordered/bill_requested/dirty edges arrive with Phases 4/6), and
+// merged/split are the structural changes the grid refetches through.
+const floorTableEventTypes = [
+  "floor.table.created",
+  "floor.table.updated",
+  "floor.table.archived",
+  "floor.table.seated",
+  "floor.table.state_changed",
+  "floor.table.merged",
+  "floor.table.split",
+] as const;
+
+// Reservations: lifecycle plus the status transitions; `deleted` covers the
+// hard-delete path (reservations are planning records, not history).
+const floorReservationEventTypes = [
+  "floor.reservation.created",
+  "floor.reservation.updated",
+  "floor.reservation.confirmed",
+  "floor.reservation.seated",
+  "floor.reservation.cancelled",
+  "floor.reservation.no_show",
+  "floor.reservation.deleted",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
@@ -128,6 +161,9 @@ const domainEventTypes = [
   ...inventorySupplierEventTypes,
   ...inventoryPurchaseOrderEventTypes,
   ...inventoryStockCountEventTypes,
+  ...floorSectionEventTypes,
+  ...floorTableEventTypes,
+  ...floorReservationEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -157,6 +193,9 @@ export {
   inventorySupplierEventTypes,
   inventoryPurchaseOrderEventTypes,
   inventoryStockCountEventTypes,
+  floorSectionEventTypes,
+  floorTableEventTypes,
+  floorReservationEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

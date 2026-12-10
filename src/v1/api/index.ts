@@ -36,6 +36,9 @@ import { inventoryRecipesRoutes } from "./routes/inventoryRecipes";
 import { inventoryModifierLinksRoutes } from "./routes/inventoryModifierLinks";
 import { inventoryCountsRoutes } from "./routes/inventoryCounts";
 import { inventoryParLevelsRoutes } from "./routes/inventoryParLevels";
+import { floorSectionsRoutes } from "./routes/floorSections";
+import { floorTablesRoutes } from "./routes/floorTables";
+import { floorReservationsRoutes } from "./routes/floorReservations";
 import { organizationsRoutes } from "./routes/organizations";
 import { usersRoutes } from "./routes/users";
 import { workspacesRoutes } from "./routes/workspaces";
@@ -150,6 +153,15 @@ apiV1Routes.route("/", inventoryRecipesRoutes);
 apiV1Routes.route("/", inventoryModifierLinksRoutes);
 apiV1Routes.route("/", inventoryCountsRoutes);
 apiV1Routes.route("/", inventoryParLevelsRoutes);
+
+// workspace-scoped floor routes (Phase 3 — floor): same mount pattern as the
+// catalog and inventory routes; the workspace is addressed only by the
+// x-workspace-id header and requireLevelPermissions enforces the floor
+// grants. The table state machine runs service-side — every transition
+// writes a table_state_history row and emits its floor.table.* event.
+apiV1Routes.route("/", floorSectionsRoutes);
+apiV1Routes.route("/", floorTablesRoutes);
+apiV1Routes.route("/", floorReservationsRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read

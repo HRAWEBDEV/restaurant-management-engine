@@ -768,6 +768,62 @@ ingredient), unique per `(workspace_id, ingredient_id)`, cascading with their in
 config). Managed through `IngredientsService` (see above); audited as `par_level`
 `created` / `updated` / `deleted` rows, no events (config).
 
+## Floor tables (`src/db/schemas/`) — Phase 3
+
+Phase 3 floor ([`docs/plan/03-floor.md`](plan/03-floor.md)) models the physical dining room:
+sections group tables, tables carry a live state driven by a service-enforced state machine,
+every transition appends to an append-only history, and reservations bridge into seating.
+Services: `SectionsService`, `TablesService` (CRUD, layout, state machine, merge/split,
+grid read), `ReservationsService`.
+
+### `sections` — `sections.ts`
+
+Named dining-room groupings ("Patio", "Main Hall"): `workspace_id` (cascade), `name`
+(unique per workspace), `position`, `is_active`. Deletion is an **archive**
+(`is_active = false`) — tables keep their assignment and the feed stays readable. Audit
+`floor_section` `created` / `updated` / `archived`; events `floor.section.created` /
+`.updated` / `.archived`.
+
+### `tables` — `tables.ts`
+
+A physical table: `workspace_id` (cascade), `section_id` (nullable FK → sections, set null),
+`name` varchar(50) (unique per workspace), `seat_count` (> 0), `state`
+(`table_state` enum: `free | seated | ordered | bill_requested | dirty`, default `free`),
+`pos_x` / `pos_y` (nullable layout coordinates), `merged_into_id` (nullable self-FK,
+set null), `is_active`. The state machine
+(`free → seated → ordered → bill_requested → dirty → free`, plus the exceptional
+`seated → free` walk-out edge requiring a reason) is enforced service-side in
+`TablesService`; the `ordered` / `bill_requested` edges arrive with the order engine
+(Phase 4) and `bill_requested → dirty` with payment settlement (Phase 6). Merged children
+(`merged_into_id` set) are hidden from the grid and cannot be seated or transitioned.
+Deletion is an **archive**, refused while the table is not free or is a merge parent.
+Audit `floor_table` `created` / `updated` / `archived` / `seated` / `state_changed` /
+`merged` / `split`; events `floor.table.created` / `.updated` / `.archived` / `.seated` /
+`.state_changed` / `.merged` / `.split`.
+
+### `table_state_history` — `tableStateHistory.ts`
+
+Append-only per-transition record (no `updated_at`; rows are never updated):
+`table_id` (cascade), `from_state` (null on the creation row), `to_state`, `reason`,
+`actor_user_id` (set null), `order_id` (plain uuid until Phase 4 lands the orders table,
+where the FK is added), `created_at`. Feeds Phase 8's turn-time reporting. Not
+activity-logged separately — it is the transition trail.
+
+### `reservations` — `reservations.ts`
+
+A guest booking: `workspace_id` (cascade), `guest_name`, `guest_phone` (nullable),
+`party_size` (> 0), `scheduled_for` timestamptz, `status` (`reservation_status` enum:
+`pending | confirmed | seated | cancelled | no_show`, default `pending`), `table_id`
+(nullable FK → tables, set null), `notes`, `created_by` (user FK, set null). Lifecycle
+`pending → confirmed → seated` with `cancelled` / `no_show` reachable from pending and
+confirmed; `seated` is only reachable through the seat endpoint, which drives the table's
+`free → seated` edge on the same transaction and enforces capacity
+(`seat_count ≥ party_size`, overridable with a mandatory reason). Terminal reservations
+accept no further changes. Deletion is a **hard delete** (planning records, not financial
+history). Audit `reservation` `created` / `updated` / `confirmed` / `seated` / `cancelled` /
+`no_show` / `deleted`; events `floor.reservation.created` / `.updated` / `.confirmed` /
+`.seated` / `.cancelled` / `.no_show` / `.deleted`.
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -816,6 +872,15 @@ config). Managed through `IngredientsService` (see above); audited as `par_level
 | `ingredients` → `stock_count_lines` | 1:N | **restrict** |
 | `workspaces` → `par_levels` | 1:N | cascade |
 | `ingredients` → `par_levels` | 1:N | cascade (config rows) |
+| `workspaces` → `sections` | 1:N | cascade |
+| `workspaces` → `tables` | 1:N | cascade |
+| `sections` → `tables` (as section) | 1:N | set null |
+| `tables` → `tables` (as merge parent) | self | set null |
+| `tables` → `table_state_history` | 1:N | cascade |
+| `user` → `table_state_history` (as actor) | 1:N | set null |
+| `workspaces` → `reservations` | 1:N | cascade |
+| `tables` → `reservations` (as assignment) | 1:N | set null |
+| `user` → `reservations` (as creator) | 1:N | set null |
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |
@@ -1213,6 +1278,9 @@ explicit joins are the convention, not debt to pay down.
    service/route map, and `GET /workspace/catalog/menu` for the composite POS read). Phase 2
    (recipes & inventory) is complete: `ingredients`, `unit_conversions`, `stock_movements`,
    `suppliers`, `purchase_orders` + lines, `recipes` + lines, `modifier_ingredient_links`,
-   `stock_counts` + lines, and `par_levels` are served and mounted. Depletion on sale is wired
-   in Phase 4 through `InventoryMovementsService.recordMovement`. Later domains (floor,
-   orders, kitchen) carry a `workspace_id` FK as each phase lands (`docs/plan/`).
+   `stock_counts` + lines, and `par_levels` are served and mounted. Phase 3 (floor) is
+   complete: `sections`, `tables`, `table_state_history`, and `reservations` are served and
+   mounted; `table_state_history.order_id` stays a plain uuid until Phase 4 lands the orders
+   table and the FK is added. Depletion on sale is wired in Phase 4 through
+   `InventoryMovementsService.recordMovement`. Later domains (orders, kitchen) carry a
+   `workspace_id` FK as each phase lands (`docs/plan/`).
