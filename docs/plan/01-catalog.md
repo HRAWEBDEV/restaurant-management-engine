@@ -1,12 +1,19 @@
 # Phase 1 — Catalog (Menu & Items)
 
-Status: **in progress** (Phase 0 complete; categories, tax classes, kitchen stations, menu
-items, item variants, and the full modifier group layer shipped — item CRUD with image upload
-and the 86 (sold-out) toggle, variants with signed price deltas and one default per item,
-modifier groups with min/max selection rules, modifiers, item attachments, and nesting with
-cycle/depth guards, all audited with `catalog.*` events; availability windows,
-`resolveItemPrice`, and the composite POS menu read remain) ·
-Depends on: Phase 0 · Milestone: **M2 — menu managed**
+Status: **complete** (shipped 2026-12-11: all ten tables — categories, tax classes, kitchen
+stations, items, variants, modifier groups, modifiers, item attachments, nesting, availability
+windows — with the full mutation surface (CRUD, images, the 86 sold-out toggle with optional
+auto-expiry, one default variant per item, min/max selection rules, cycle/depth-guarded
+nesting, item attachments, windows with overnight wrap and seasonal scoping), the pure
+resolution helpers (`resolveItemPrice`, `resolveItemAvailability`), and the composite
+`GET /workspace/catalog/menu` read) · Depends on: Phase 0 · Milestone: **M2 — menu managed**
+
+Implementation notes: the composite menu read landed as a dedicated read orchestrator
+(`PosMenuService`) per the cross-aggregate service convention, and the modifier/attachment/
+children/availability sub-resources also ship their list GETs (beyond the surface table
+below) for back-office editing. Nesting ships as a flat-by-parent representation
+(`parentGroupId` + `depth`) — recursive response schemas do not document cleanly in
+OpenAPI, and the flat shape is the most stable for a polled endpoint.
 
 ## Goal
 
@@ -127,12 +134,12 @@ are the **86 propagation** hooks that push to ordering channels (scope items 10�
 
 ## Definition of done
 
-- [ ] Ten tables above generated, migrated, indexed; `selectX`/`insertX`/`updateX` schemas
+- [x] Ten tables above generated, migrated, indexed; `selectX`/`insertX`/`updateX` schemas
       narrowed (server-managed fields omitted).
-- [ ] All routes mounted after the tenant middlewares; every mutation permission-checked.
-- [ ] `resolveItemPrice` extracted and unit-tested; composite menu endpoint serves a full tree.
-- [ ] 86 with auto-expiry works and emits events.
-- [ ] Archive-only deletion enforced.
-- [ ] Colocated tests pass via `bun run test`; `bun run typecheck` clean.
-- [ ] `docs/data-model.md` (tables), `docs/api.md` (catalog), `docs/product-scope.md` status
+- [x] All routes mounted after the tenant middlewares; every mutation permission-checked.
+- [x] `resolveItemPrice` extracted and unit-tested; composite menu endpoint serves a full tree.
+- [x] 86 with auto-expiry works and emits events.
+- [x] Archive-only deletion enforced.
+- [x] Colocated tests pass via `bun run test`; `bun run typecheck` clean.
+- [x] `docs/data-model.md` (tables), `docs/api.md` (catalog), `docs/product-scope.md` status
       table updated (Catalog → **Built**).

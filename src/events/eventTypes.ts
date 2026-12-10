@@ -60,6 +60,11 @@ const catalogModifierEventTypes = [
   "catalog.modifier.archived",
 ] as const;
 
+const catalogAvailabilityWindowEventTypes = [
+  "catalog.availability_window.created",
+  "catalog.availability_window.deleted",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
@@ -68,6 +73,7 @@ const domainEventTypes = [
   ...catalogItemVariantEventTypes,
   ...catalogModifierGroupEventTypes,
   ...catalogModifierEventTypes,
+  ...catalogAvailabilityWindowEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -89,6 +95,7 @@ export {
   catalogItemVariantEventTypes,
   catalogModifierGroupEventTypes,
   catalogModifierEventTypes,
+  catalogAvailabilityWindowEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

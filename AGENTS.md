@@ -184,9 +184,9 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `src/events/channels.ts`; they are fire-and-forget and must never fail a mutation. The
   catalog mutations (categories, tax classes, kitchen stations, menu items incl. the 86
   `sold_out`/`restocked` transitions, item variants, modifier groups + modifiers incl.
-  the composition verbs attached/detached/nested/unnested) are the current producers.
-  Webhook subscription changes are audited but emit no events (config, not
-  operational state).
+  the composition verbs attached/detached/nested/unnested, and availability windows) are
+  the current producers. Webhook subscription changes are audited but emit no events
+  (config, not operational state).
 - Webhooks: subscriptions are workspace-scoped under `webhook:manage` (admin-granted);
   secrets are AES-256-GCM encrypted at rest (`WEBHOOK_ENCRYPTION_KEY`, see
   `src/utils/webhookSecrets.ts`) and returned exactly once on create. Delivery is
@@ -207,8 +207,9 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   middleware (`organization:invitation:read`, `organization:member:invite`), as do the workspace-
   scoped catalog (`catalog:read`, `catalog:category:*`, `catalog:tax:*`,
   `catalog:station:*`, `catalog:item:*` — the sold-out toggle and image upload check
-  `catalog:item:update` — and `catalog:modifier:*` for groups, modifiers, attachments,
-  and nesting), activity
+  `catalog:item:update` — `catalog:modifier:*` for groups, modifiers, attachments,
+  and nesting, and `catalog:availability:*` for windows; the composite menu read checks
+  `catalog:read`), activity
   (`activity:read`, every role), events (`event:read`, every role), and webhooks
   (`webhook:manage`, admin only) routes. The organization-scoped direct user creation route
   enforces `organization:user:create` the same way. No other route or
@@ -231,14 +232,17 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
 - All currently planned route modules are wired (auth, organizations incl. member listing,
   role updates, and removal, users, workspaces, invitations, catalog — categories, tax
   classes, kitchen stations, menu items incl. image upload and the 86 sold-out toggle,
-  item variants, modifier groups with modifiers/nesting and item attachments —
-  activity feed, SSE events stream, webhooks). The remaining operational
-  domain modules (floor, orders, kitchen, inventory, staff, payments, reporting) are not
-  built yet — see `docs/plan.md`. `ActivityLogger` is called from the organizations,
+  item variants, modifier groups with modifiers/nesting and item attachments, availability
+  windows, and the composite `GET /workspace/catalog/menu` POS read —
+  activity feed, SSE events stream, webhooks). Phase 1 (catalog) is complete; the remaining
+  operational domain modules (floor, orders, kitchen, inventory, staff, payments, reporting)
+  are not built yet — see `docs/plan.md`. `ActivityLogger` is called from the organizations,
   workspaces, members, invitations, catalog, tax class, kitchen station, menu item, item
-  variant, modifier group, item modifier group, and webhooks services; `EventLogger` from
-  the catalog services (categories, tax classes, stations, items, item variants,
-  modifier groups + modifiers — the current producers).
+  variant, modifier group, item modifier group, availability window, and webhooks services;
+  `EventLogger` from the catalog services (categories, tax classes, stations, items, item
+  variants, modifier groups + modifiers, availability windows — the current producers).
+  Pure resolution helpers live in `src/services/catalog/` (`resolveItemPrice`,
+  `resolveItemAvailability`); `PosMenuService` serves the composite menu read.
 - Domain tables lack `relations()` by convention (see `docs/data-model.md` § Known gaps); the
   former missing-index debt is paid down (org members by user, invitations by email+status and
   inviter, workspaces by organization, workspace members by workspace and organization).

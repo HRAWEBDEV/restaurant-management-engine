@@ -5,6 +5,7 @@ import type { MenuItem } from "../db/schemas/menuItems";
 import type { ItemVariant } from "../db/schemas/itemVariants";
 import type { ModifierGroup } from "../db/schemas/modifierGroups";
 import type { Modifier } from "../db/schemas/modifiers";
+import type { AvailabilityWindow } from "../db/schemas/availabilityWindows";
 import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
@@ -265,6 +266,29 @@ const modifierActivity = defineActivity<Modifier>()({
 type ModifierActivityAction = (typeof modifierActivity)["actions"][number];
 
 /**
+ * Audit definition for availability windows. Windows are hard-deleted (they
+ * are scheduling config, not order-referenced state); the summary names the
+ * parent item, supplied by the caller since it lives outside the window row.
+ */
+const availabilityWindowActivity = defineActivity<AvailabilityWindow>()({
+  entityType: "availability_window",
+  actions: ["created", "deleted"],
+  diff: [
+    "daysOfWeek",
+    "startTime",
+    "endTime",
+    "effectiveFrom",
+    "effectiveUntil",
+  ],
+  summarize: ({ action, actor }) => {
+    return `${actor} ${action} availability window`;
+  },
+});
+
+type AvailabilityWindowActivityAction =
+  (typeof availabilityWindowActivity)["actions"][number];
+
+/**
  * Audit definition for webhook subscriptions. The summary names the target
  * host so a feed stays readable; the signing secret is never part of the
  * diff — its ciphertext changes on every rotation and carries no readable
@@ -305,6 +329,7 @@ export type {
   ItemVariantActivityAction,
   ModifierGroupActivityAction,
   ModifierActivityAction,
+  AvailabilityWindowActivityAction,
   WebhookSubscriptionActivityAction,
 };
 export {
@@ -320,5 +345,6 @@ export {
   itemVariantActivity,
   modifierGroupActivity,
   modifierActivity,
+  availabilityWindowActivity,
   webhookSubscriptionActivity,
 };

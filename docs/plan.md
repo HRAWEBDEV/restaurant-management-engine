@@ -10,14 +10,25 @@ reporting — think Toast). This document is the map; each phase has its own det
 Built and wired today (see `docs/architecture.md`, `docs/data-model.md`, `docs/api.md`):
 
 - Better Auth identity (email/password + username), sessions, profile management.
-- Tenancy: organizations, workspaces, two-tier membership, invitations (send/list/revoke/accept).
+- Tenancy: organizations, workspaces, two-tier membership, invitations (send/list/revoke/accept);
+  workspace money-time settings (`currency` / `timezone` / `business_day_boundary`); the
+  at-least-one-owner invariant service-enforced.
 - Permissions scaffold (namespaced strings, `checkLevelPermissions`, `requireLevelPermissions`
   route middleware) — partially enforced.
 - Audit (`activity_logs` + `ActivityLogger`) with writers on the existing mutations.
+- Events: append-only `domain_events`, post-commit bus, SSE stream, and workspace-scoped
+  webhooks with signed delivery.
 - Asset uploads (`AssetStorage`), OpenAPI document + Swagger UI, `bun:test` harness with
   per-suite DB reset.
+- **Phase 1 complete — the catalog** (M2): categories, tax classes, kitchen stations, items
+  (images, 86 sold-out with auto-expiry), variants, modifier groups with modifiers, item
+  attachments, nesting (cycle/depth guarded), availability windows (timezone-interpreted),
+  pure price/availability resolution helpers, and the composite
+  `GET /workspace/catalog/menu` POS read. Operational state now hangs off `workspace_id`
+  across ten catalog tables.
 
-No operational domain data exists yet — nothing hangs off `workspace_id` except `activity_logs`.
+Phases 2-8 (inventory, floor, orders, kitchen, payments, staff, reporting) are next;
+Phase 9's subscription/delivery layer already shipped with the events scaffold.
 
 ## Target
 

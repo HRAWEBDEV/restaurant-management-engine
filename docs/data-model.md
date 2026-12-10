@@ -251,8 +251,9 @@ no consumer ever sees it. Bus consumers — the SSE registry fan-out and the web
 registered explicitly at startup (`src/events/channels.ts`), never as import side effects. The
 producers are the catalog mutations (categories, tax classes, kitchen stations, menu items —
 including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked` — item variants,
-and modifier groups / modifiers incl. the composition verbs `attached` / `detached` / `nested` /
-`unnested`); each mutation writes its audit row plus its event row on the same transaction.
+modifier groups / modifiers incl. the composition verbs `attached` / `detached` / `nested` /
+`unnested`, and availability windows); each mutation writes its audit row plus its event row
+on the same transaction.
 
 ### `webhook_subscriptions` — `webhookSubscriptions.ts`
 
@@ -558,6 +559,46 @@ consumers refetch the affected item or group. Mounted at
 permission-checked at `organizationWorkspace` level (`catalog:read`;
 `catalog:modifier:create` / `:update` / `:delete`).
 
+### `availability_windows` — `availabilityWindows.ts`
+
+Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). A recurring orderable window
+for a menu item ("weekdays 11:00-14:00"), interpreted in the workspace timezone at read time by
+the composite menu. An item with no windows is always available time-wise.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `menu_item_id` | `uuid` not null → `menu_items.id` | `ON DELETE CASCADE`; workspace scope rides on the item |
+| `days_of_week` | `integer[]` not null | 0 = Sunday .. 6 = Saturday (JS `Date.getDay`) |
+| `start_time` / `end_time` | `time` not null | `HH:MM` in, stored normalized; end < start wraps midnight with `days_of_week` naming the start day; an equal pair is rejected (zero-length) |
+| `effective_from` / `effective_until` | `date` | Optional seasonal scoping, inclusive on both ends |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Indexed on `menu_item_id`. Windows are immutable — changing one is delete and recreate — and
+hard-deleted on the DELETE route (scheduling config, not order-referenced state). Served by
+`AvailabilityWindowsService` (`src/services/availabilityWindowsService.ts`):
+`getAvailabilityWindows`, `createAvailabilityWindow`, `deleteAvailabilityWindow`, every query
+scoped through the item's workspace. Mutations write `availability_window` audit rows
+(summary names the item) and `catalog.availability_window.*` events (payload
+`{ itemId, windowId }`). Mounted at
+`/api/v1/workspace/catalog/items/{itemId}/availability...` (header-addressed workspace),
+permission-checked at `organizationWorkspace` level (`catalog:read`;
+`catalog:availability:create` / `:delete`).
+
+Resolution lives in the pure helpers `src/services/catalog/`: `toZonedNow` projects an instant
+into the workspace timezone (weekday, minutes since midnight, local date),
+`windowMatches` applies one window (inclusive date range, day list, time range with
+start-inclusive/end-exclusive and the overnight wrap), and `resolveItemAvailability` decides
+orderability — active, not 86'd (an expired `sold_out_until` counts as restocked), and inside
+at least one window when windows exist. `PosMenuService` (`src/services/posMenuService.ts`)
+composes them for `GET /workspace/catalog/menu`: active categories → active, currently
+orderable, categorized items → all variants → every reachable modifier group, flat by parent
+(`parentGroupId` + `depth`) with its active modifiers, plus the workspace's currency/timezone
+and a `generatedAt` stamp. Archived rows never leak; empty categories are dropped;
+prices stay raw deltas — Phase 4 order validation resolves server-side via
+`resolveItemPrice` (same folder, unit-tested: variant delta first, then modifier deltas,
+clamped ≥ 0).
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -575,6 +616,7 @@ permission-checked at `organizationWorkspace` level (`catalog:read`;
 | `workspaces` → `kitchen_stations` | 1:N | cascade |
 | `workspaces` → `menu_items` | 1:N | cascade |
 | `menu_items` → `item_variants` | 1:N | cascade |
+| `menu_items` → `availability_windows` | 1:N | cascade |
 | `workspaces` → `modifier_groups` | 1:N | cascade |
 | `modifier_groups` → `modifiers` | 1:N | cascade |
 | `menu_items` → `item_modifier_groups` | 1:N | cascade |
@@ -690,6 +732,12 @@ Enforcement status:
   `catalog:read` / `catalog:modifier:create` / `catalog:modifier:update` /
   `catalog:modifier:delete` at `organizationWorkspace` level, addressed only through
   the `x-workspace-id` header.
+- The workspace-scoped availability window routes
+  (`GET|POST /workspace/catalog/items/{itemId}/availability`,
+  `DELETE /workspace/catalog/items/{itemId}/availability/{windowId}`) enforce `catalog:read` /
+  `catalog:availability:create` / `catalog:availability:delete` at `organizationWorkspace`
+  level, and the composite menu read `GET /workspace/catalog/menu` enforces `catalog:read` —
+  all addressed only through the `x-workspace-id` header.
 - `GET /workspace/activity` (the workspace activity feed, served by `ActivityLogsService`)
   enforces `activity:read` at `organizationWorkspace` level; every workspace role holds that
   grant, so any member of the workspace can read its audit context.
@@ -865,8 +913,9 @@ time. Defined today: `organizationActivity`, `workspaceActivity`, `organizationI
 `organizationMemberActivity`, `workspaceMemberActivity`, `catalogCategoryActivity`,
 `taxClassActivity`, `kitchenStationActivity`, `menuItemActivity` (actions include the 86 verbs
 `sold_out` / `restocked`), `itemVariantActivity`, `modifierGroupActivity` (actions include the
-composition verbs `attached` / `detached` / `nested` / `unnested`), `modifierActivity`, and
-`webhookSubscriptionActivity` (diffs over their mutable fields).
+composition verbs `attached` / `detached` / `nested` / `unnested`), `modifierActivity`,
+`availabilityWindowActivity`, and `webhookSubscriptionActivity` (diffs over their mutable
+fields).
 
 Current writers: `OrganizationsService.updateOrganization` (`organization.updated`, also fired by
 the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`workspace.created` /
@@ -883,7 +932,8 @@ mutations (`kitchen_station.created` / `.updated` / `.deleted`), `MenuItemsServi
 (`menu_item.created` / `.updated` / `.archived` / `.sold_out` / `.restocked`),
 `ItemVariantsService` mutations (`item_variant.created` / `.updated` / `.deleted`),
 `ModifierGroupsService` and `ItemModifierGroupsService` mutations (`modifier_group.*`
-lifecycle and composition verbs, `modifier.*` lifecycle), and `WebhooksService`
+lifecycle and composition verbs, `modifier.*` lifecycle), `AvailabilityWindowsService`
+mutations (`availability_window.created` / `.deleted`), and `WebhooksService`
 subscription mutations (`webhook_subscription.created` / `.updated` / `.deleted`).
 
 ## Audit vs events
@@ -965,18 +1015,10 @@ explicit joins are the convention, not debt to pay down.
    `use(...)` lines); the workspace-scoped catalog category routes are the first consumers of
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
-2. **Operational data is only starting to land.** `catalog_categories`, `tax_classes`,
-   `kitchen_stations`, `menu_items`, `item_variants`, `modifier_groups`, `modifiers`,
-   `item_modifier_groups`, and `modifier_group_nesting` are the workspace-scoped domain
-   tables served and mounted (`CatalogCategoriesService` at
-   `/api/v1/workspace/catalog/categories...`, `TaxClassesService` at
-   `/api/v1/workspace/catalog/tax-classes...`, `KitchenStationsService` at
-   `/api/v1/workspace/catalog/stations...`, `MenuItemsService` at
-   `/api/v1/workspace/catalog/items...`, `ItemVariantsService` at
-   `/api/v1/workspace/catalog/items/{itemId}/variants...`,
-   `ModifierGroupsService` / `ItemModifierGroupsService` at
-   `/api/v1/workspace/catalog/modifier-groups...` and
-   `/api/v1/workspace/catalog/items/{itemId}/modifier-groups...`). The remaining Phase 1
-   catalog tables (availability windows) and the price resolution + composite menu
-   reads land next; later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
-   FK as each phase lands (`docs/plan/`).
+2. **Operational data is only starting to land.** The Phase 1 catalog is complete:
+   `catalog_categories`, `tax_classes`, `kitchen_stations`, `menu_items`, `item_variants`,
+   `modifier_groups`, `modifiers`, `item_modifier_groups`, `modifier_group_nesting`, and
+   `availability_windows` are all served and mounted (see the table sections above for the
+   service/route map, and `GET /workspace/catalog/menu` for the composite POS read). Later
+   domains (floor, orders, kitchen, inventory) carry a `workspace_id` FK as each phase lands
+   (`docs/plan/`).

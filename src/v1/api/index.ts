@@ -25,6 +25,8 @@ import { menuItemsRoutes } from "./routes/menuItems";
 import { itemVariantsRoutes } from "./routes/itemVariants";
 import { modifierGroupsRoutes } from "./routes/modifierGroups";
 import { itemModifierGroupsRoutes } from "./routes/itemModifierGroups";
+import { availabilityRoutes } from "./routes/availability";
+import { menuRoutes } from "./routes/menu";
 import { organizationsRoutes } from "./routes/organizations";
 import { usersRoutes } from "./routes/users";
 import { workspacesRoutes } from "./routes/workspaces";
@@ -122,6 +124,8 @@ apiV1Routes.route("/", menuItemsRoutes);
 apiV1Routes.route("/", itemVariantsRoutes);
 apiV1Routes.route("/", modifierGroupsRoutes);
 apiV1Routes.route("/", itemModifierGroupsRoutes);
+apiV1Routes.route("/", availabilityRoutes);
+apiV1Routes.route("/", menuRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read
