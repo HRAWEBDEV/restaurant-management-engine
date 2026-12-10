@@ -65,6 +65,53 @@ const catalogAvailabilityWindowEventTypes = [
   "catalog.availability_window.deleted",
 ] as const;
 
+// Ingredients: lifecycle plus `deleted` for the unreferenced hard-delete
+// path (a referenced ingredient archives instead).
+const inventoryIngredientEventTypes = [
+  "inventory.ingredient.created",
+  "inventory.ingredient.updated",
+  "inventory.ingredient.archived",
+  "inventory.ingredient.deleted",
+] as const;
+
+// The stock ledger is the inventory event feed: one event per recorded
+// movement (movements are not activity-logged — too chatty). Projections
+// and (in Phase 4) depletion subscribers key off this type.
+const inventoryMovementEventTypes = ["inventory.movement.recorded"] as const;
+
+// Recipe versions: POST creates version 1, PATCH bumps a new version row
+// (the old row stays for historical COGS).
+const inventoryRecipeEventTypes = [
+  "inventory.recipe.created",
+  "inventory.recipe.updated",
+] as const;
+
+// Modifier depletion links are replaced wholesale through the PUT
+// endpoint; one event per replacement.
+const inventoryModifierIngredientLinkEventTypes = [
+  "inventory.modifier_ingredient.updated",
+] as const;
+
+const inventorySupplierEventTypes = [
+  "inventory.supplier.created",
+  "inventory.supplier.updated",
+] as const;
+
+// Purchase order lifecycle, one event per transition; receiving emits one
+// per receive call (the movements it writes emit their own).
+const inventoryPurchaseOrderEventTypes = [
+  "inventory.purchase_order.created",
+  "inventory.purchase_order.sent",
+  "inventory.purchase_order.received",
+  "inventory.purchase_order.closed",
+  "inventory.purchase_order.cancelled",
+] as const;
+
+const inventoryStockCountEventTypes = [
+  "inventory.stock_count.created",
+  "inventory.stock_count.completed",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
@@ -74,6 +121,13 @@ const domainEventTypes = [
   ...catalogModifierGroupEventTypes,
   ...catalogModifierEventTypes,
   ...catalogAvailabilityWindowEventTypes,
+  ...inventoryIngredientEventTypes,
+  ...inventoryMovementEventTypes,
+  ...inventoryRecipeEventTypes,
+  ...inventoryModifierIngredientLinkEventTypes,
+  ...inventorySupplierEventTypes,
+  ...inventoryPurchaseOrderEventTypes,
+  ...inventoryStockCountEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -96,6 +150,13 @@ export {
   catalogModifierGroupEventTypes,
   catalogModifierEventTypes,
   catalogAvailabilityWindowEventTypes,
+  inventoryIngredientEventTypes,
+  inventoryMovementEventTypes,
+  inventoryRecipeEventTypes,
+  inventoryModifierIngredientLinkEventTypes,
+  inventorySupplierEventTypes,
+  inventoryPurchaseOrderEventTypes,
+  inventoryStockCountEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

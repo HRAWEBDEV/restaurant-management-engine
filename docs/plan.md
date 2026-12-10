@@ -26,8 +26,14 @@ Built and wired today (see `docs/architecture.md`, `docs/data-model.md`, `docs/a
   pure price/availability resolution helpers, and the composite
   `GET /workspace/catalog/menu` POS read. Operational state now hangs off `workspace_id`
   across ten catalog tables.
+- **Phase 2 complete — recipes & inventory** (M3): ingredients with base units, explicit unit
+  conversions (no implicit math), the append-only `stock_movements` ledger with the on-hand
+  projection and below-par report, waste and manual adjustments, suppliers, purchase orders
+  with additive partial receives, versioned recipes with cost snapshots, modifier depletion
+  links, and physical stock counts with variance adjustments. `InventoryMovementsService.
+  recordMovement` is the single ledger writer — the seam Phase 4's depletion subscriber calls.
 
-Phases 2-8 (inventory, floor, orders, kitchen, payments, staff, reporting) are next;
+Phases 3-8 (floor, orders, kitchen, payments, staff, reporting) are next;
 Phase 9's subscription/delivery layer already shipped with the events scaffold.
 
 ## Target

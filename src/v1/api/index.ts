@@ -27,6 +27,15 @@ import { modifierGroupsRoutes } from "./routes/modifierGroups";
 import { itemModifierGroupsRoutes } from "./routes/itemModifierGroups";
 import { availabilityRoutes } from "./routes/availability";
 import { menuRoutes } from "./routes/menu";
+import { inventoryIngredientsRoutes } from "./routes/inventoryIngredients";
+import { inventoryUnitConversionsRoutes } from "./routes/inventoryUnitConversions";
+import { inventoryStockRoutes } from "./routes/inventoryStock";
+import { inventorySuppliersRoutes } from "./routes/inventorySuppliers";
+import { inventoryPurchaseOrdersRoutes } from "./routes/inventoryPurchaseOrders";
+import { inventoryRecipesRoutes } from "./routes/inventoryRecipes";
+import { inventoryModifierLinksRoutes } from "./routes/inventoryModifierLinks";
+import { inventoryCountsRoutes } from "./routes/inventoryCounts";
+import { inventoryParLevelsRoutes } from "./routes/inventoryParLevels";
 import { organizationsRoutes } from "./routes/organizations";
 import { usersRoutes } from "./routes/users";
 import { workspacesRoutes } from "./routes/workspaces";
@@ -126,6 +135,21 @@ apiV1Routes.route("/", modifierGroupsRoutes);
 apiV1Routes.route("/", itemModifierGroupsRoutes);
 apiV1Routes.route("/", availabilityRoutes);
 apiV1Routes.route("/", menuRoutes);
+
+// workspace-scoped inventory routes (Phase 2 — recipes & inventory): same
+// mount pattern as the catalog routes; the workspace is addressed only by
+// the x-workspace-id header and requireLevelPermissions enforces the
+// inventory grants. The stock ledger (movements) is the domain's event
+// feed — every recorded movement emits inventory.movement.recorded.
+apiV1Routes.route("/", inventoryIngredientsRoutes);
+apiV1Routes.route("/", inventoryUnitConversionsRoutes);
+apiV1Routes.route("/", inventoryStockRoutes);
+apiV1Routes.route("/", inventorySuppliersRoutes);
+apiV1Routes.route("/", inventoryPurchaseOrdersRoutes);
+apiV1Routes.route("/", inventoryRecipesRoutes);
+apiV1Routes.route("/", inventoryModifierLinksRoutes);
+apiV1Routes.route("/", inventoryCountsRoutes);
+apiV1Routes.route("/", inventoryParLevelsRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read

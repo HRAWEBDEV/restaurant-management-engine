@@ -7,6 +7,14 @@ import type { ModifierGroup } from "../db/schemas/modifierGroups";
 import type { Modifier } from "../db/schemas/modifiers";
 import type { AvailabilityWindow } from "../db/schemas/availabilityWindows";
 import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
+import type { Ingredient } from "../db/schemas/ingredients";
+import type { UnitConversion } from "../db/schemas/unitConversions";
+import type { Recipe } from "../db/schemas/recipes";
+import type { ModifierIngredientLink } from "../db/schemas/modifierIngredientLinks";
+import type { Supplier } from "../db/schemas/suppliers";
+import type { PurchaseOrder } from "../db/schemas/purchaseOrders";
+import type { StockCount } from "../db/schemas/stockCounts";
+import type { ParLevel } from "../db/schemas/parLevels";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
 import type { Organization } from "../db/schemas/organizations";
@@ -316,6 +324,151 @@ const webhookSubscriptionActivity = defineActivity<WebhookSubscription>()({
 type WebhookSubscriptionActivityAction =
   (typeof webhookSubscriptionActivity)["actions"][number];
 
+/**
+ * Audit definition for ingredients. Deletions archive when the ingredient
+ * is referenced by ledger-adjacent rows (movements first, then any
+ * recipe/PO/count line FK), hence both `archived` and the unreferenced
+ * `deleted` verb. `baseUnit` is part of the diff because changing it
+ * reinterprets the whole ledger — the service refuses while movements
+ * exist.
+ */
+const ingredientActivity = defineActivity<Ingredient>()({
+  entityType: "ingredient",
+  actions: ["created", "updated", "archived", "deleted"],
+  diff: ["name", "baseUnit", "costPerBaseUnit", "supplierId", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} ingredient${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type IngredientActivityAction = (typeof ingredientActivity)["actions"][number];
+
+/**
+ * Audit definition for unit conversions — the workspace's explicit unit
+ * math. Rows are delete-and-recreate config (no update route), hence only
+ * `created` / `deleted`.
+ */
+const unitConversionActivity = defineActivity<UnitConversion>()({
+  entityType: "unit_conversion",
+  actions: ["created", "deleted"],
+  diff: ["fromUnit", "toUnit", "factor"],
+  summarize: ({ action, actor, before, after }) => {
+    const from = after?.fromUnit ?? before?.fromUnit;
+    const to = after?.toUnit ?? before?.toUnit;
+
+    return `${actor} ${action} unit conversion${from && to ? ` "${from} to ${to}"` : ""}`;
+  },
+});
+
+type UnitConversionActivityAction =
+  (typeof unitConversionActivity)["actions"][number];
+
+/**
+ * Audit definition for recipe versions. Every version row records as
+ * `created` (POST) or `updated` (PATCH — which inserts the next version);
+ * the summary is caller-supplied because the item name and line count
+ * live outside the recipe row.
+ */
+const recipeActivity = defineActivity<Recipe>()({
+  entityType: "recipe",
+  actions: ["created", "updated"],
+  diff: ["variantId", "version", "yieldQty", "isCurrent"],
+  summarize: ({ action, actor }) => {
+    return `${actor} ${action} recipe version`;
+  },
+});
+
+type RecipeActivityAction = (typeof recipeActivity)["actions"][number];
+
+/**
+ * Audit definition for modifier depletion links. The set is replaced
+ * wholesale through the PUT endpoint, so the single legal verb is
+ * `updated`, recorded against the modifier with a caller-supplied summary
+ * (the link rows are recreated on every replace, so the modifier id is the
+ * stable anchor).
+ */
+const modifierIngredientLinkActivity =
+  defineActivity<ModifierIngredientLink>()({
+    entityType: "modifier_ingredient_link",
+    actions: ["updated"],
+    diff: ["quantity", "unit"],
+    summarize: ({ action, actor }) => {
+      return `${actor} ${action} modifier depletion links`;
+    },
+  });
+
+type ModifierIngredientLinkActivityAction =
+  (typeof modifierIngredientLinkActivity)["actions"][number];
+
+/**
+ * Audit definition for suppliers. Suppliers are never hard-deleted through
+ * the api (PATCH flips `is_active`); purchase orders keep referencing them.
+ */
+const supplierActivity = defineActivity<Supplier>()({
+  entityType: "supplier",
+  actions: ["created", "updated"],
+  diff: ["name", "email", "phone", "notes", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} supplier${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type SupplierActivityAction = (typeof supplierActivity)["actions"][number];
+
+/**
+ * Audit definition for purchase orders. The actions are the lifecycle
+ * transitions themselves (status is in the diff too, so the feed shows
+ * both the verb and the exact state change).
+ */
+const purchaseOrderActivity = defineActivity<PurchaseOrder>()({
+  entityType: "purchase_order",
+  actions: ["created", "sent", "received", "closed", "cancelled"],
+  diff: ["supplierId", "status", "expectedAt", "reference"],
+  summarize: ({ action, actor }) => {
+    return `${actor} ${action} purchase order`;
+  },
+});
+
+type PurchaseOrderActivityAction =
+  (typeof purchaseOrderActivity)["actions"][number];
+
+/**
+ * Audit definition for stock counts. `completed` carries the caller's
+ * summary with the line and variance totals; the count lines and the
+ * adjustment movements they produce are the details behind the verb.
+ */
+const stockCountActivity = defineActivity<StockCount>()({
+  entityType: "stock_count",
+  actions: ["created", "completed"],
+  diff: ["status", "completedAt"],
+  summarize: ({ action, actor }) => {
+    return `${actor} ${action} stock count`;
+  },
+});
+
+type StockCountActivityAction =
+  (typeof stockCountActivity)["actions"][number];
+
+/**
+ * Audit definition for par levels. Recorded against the ingredient id (the
+ * stable anchor — the row id changes on upsert); `deleted` fires when a
+ * full-replace PUT drops an ingredient's par row.
+ */
+const parLevelActivity = defineActivity<ParLevel>()({
+  entityType: "par_level",
+  actions: ["created", "updated", "deleted"],
+  diff: ["parQuantity", "reorderThreshold"],
+  summarize: ({ action, actor }) => {
+    return `${actor} ${action} par level`;
+  },
+});
+
+type ParLevelActivityAction = (typeof parLevelActivity)["actions"][number];
+
 export type {
   WorkspaceActivityAction,
   OrganizationActivityAction,
@@ -331,6 +484,14 @@ export type {
   ModifierActivityAction,
   AvailabilityWindowActivityAction,
   WebhookSubscriptionActivityAction,
+  IngredientActivityAction,
+  UnitConversionActivityAction,
+  RecipeActivityAction,
+  ModifierIngredientLinkActivityAction,
+  SupplierActivityAction,
+  PurchaseOrderActivityAction,
+  StockCountActivityAction,
+  ParLevelActivityAction,
 };
 export {
   workspaceActivity,
@@ -347,4 +508,12 @@ export {
   modifierActivity,
   availabilityWindowActivity,
   webhookSubscriptionActivity,
+  ingredientActivity,
+  unitConversionActivity,
+  recipeActivity,
+  modifierIngredientLinkActivity,
+  supplierActivity,
+  purchaseOrderActivity,
+  stockCountActivity,
+  parLevelActivity,
 };

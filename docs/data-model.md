@@ -599,6 +599,175 @@ prices stay raw deltas — Phase 4 order validation resolves server-side via
 `resolveItemPrice` (same folder, unit-tested: variant delta first, then modifier deltas,
 clamped ≥ 0).
 
+## Inventory tables (`src/db/schemas/`) — Phase 2
+
+Phase 2 recipes & inventory ([`docs/plan/02-inventory-recipes.md`](plan/02-inventory-recipes.md))
+models *what dishes consume*: ingredients with base units, explicit unit math, versioned
+recipes/BOMs, suppliers with purchase orders, physical counts, par levels — and the append-only
+stock ledger everything derives from. **The ledger is the truth**: on-hand stock is never stored,
+it is the SQL sum of signed `stock_movements.quantity`, every row already normalized to the
+ingredient's base unit at write time through `unit_conversions` (exact-direction rows only — the
+inverse of a declared row is never assumed; a pair without a row is a 409, not a silent guess).
+Automatic depletion on sale is wired in Phase 4: the order events subscriber will call
+`InventoryMovementsService.recordMovement`, the single ledger writer
+(`src/services/inventoryMovementsService.ts`).
+
+### `ingredients` — `ingredients.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `workspace_id` | `uuid` not null → `workspaces.id` | cascade |
+| `name` | `varchar(100)` not null | unique per workspace |
+| `base_unit` | `ingredient_base_unit` enum not null | `gram` / `ml` / `each` — every ledger quantity is stored in it |
+| `cost_per_base_unit` | `integer` not null default 0 | last known cost, minor units; recipe lines snapshot it at version creation |
+| `supplier_id` | `uuid` → `suppliers.id` | set null |
+| `is_active` | `boolean` not null default true | archived rows keep ledger/recipe references intact |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Deletion follows the ledger rule (`IngredientsService.deleteIngredient`): an ingredient referenced
+by any stock movement archives, and so does one a recipe/purchase/count line still points at (the
+restrict FKs refuse the delete and the service falls back to the archive); only an unreferenced
+ingredient is hard-deleted (par levels and modifier links cascade away with it). Changing
+`base_unit` reinterprets the whole ledger, so `updateIngredient` refuses it while any movement
+exists (409). Served by `IngredientsService` (`src/services/ingredientsService.ts`), which also
+owns par levels (`getParLevels` / `replaceParLevels` — full-replace PUT, upsert + delete-missing,
+one `par_level` audit row per change anchored on the ingredient id).
+
+### `unit_conversions` — `unitConversions.ts`
+
+Explicit unit math: one row states that 1 `from_unit` equals `factor` `to_unit`
+(`numeric(18,8)`, always > 0). Unique per `(workspace_id, from_unit, to_unit)`; a unit converting
+to itself is rejected (identity is implicit). Rows are delete-and-recreate config — the ledger
+normalizes at write time, so deleting one never reinterprets past movements. The shared resolver
+`src/services/inventory/unitConversions.ts` (`resolveConversionFactor` / `convertQuantityToBase`)
+is the one seam every quantity-bearing write goes through (movements, PO create/receive, recipe
+validation, count completion). Served by `UnitConversionsService`; mutations are audited
+(`unit_conversion.created` / `.deleted`) but emit no events (config, not operational state).
+
+### `stock_movements` — `stockMovements.ts`
+
+The append-only stock ledger — no mutable on-hand column exists anywhere.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `seq` | `bigserial` PK | ordering key; the id clients see |
+| `workspace_id` | `uuid` not null → `workspaces.id` | cascade |
+| `ingredient_id` | `uuid` not null → `ingredients.id` | cascade (unreachable — referenced ingredients archive) |
+| `type` | `stock_movement_type` enum not null | `receipt` / `depletion` / `waste` / `count_adjustment` / `manual_adjustment` |
+| `quantity` | `numeric(14,4)` not null | signed, already in the ingredient's base unit (− depletes) |
+| `unit` | `varchar(50)` not null | denormalized base unit so every row of an ingredient sums directly |
+| `unit_cost` | `integer` | per-base-unit cost in minor units when known (receipts normalize the PO line's per-ordered-unit cost through the conversion factor, rounded half-up; exact per-unit accounting stays on the PO line) |
+| `source_type` | `stock_movement_source_type` enum | `purchase_order` / `stock_count` / `order` (Phase 4) — null for waste/manual |
+| `source_id` | `uuid` | deliberately untyped (polymorphic), validated by the writer |
+| `actor_user_id` | `text` → `user.id` | set null |
+| `reason` | `varchar(255)` | mandatory on waste and manual adjustments |
+| `created_at` | `timestamptz` not null default now | append-only: no `updated_at` |
+
+Indexed on `(workspace_id, ingredient_id, seq)` and `(workspace_id, created_at)`. A mistaken
+entry is corrected by a counter-movement with a reason, never an update. Movements are *not*
+activity-logged (too chatty) — they are the domain's event feed: every insert writes one
+`inventory.movement.recorded` event (payload `{ ingredientId, movementSeq }`) on the same
+transaction. `InventoryMovementsService.recordMovement` is the single writer and the Phase 4
+depletion seam: receipt/waste/depletion take a positive magnitude (the service applies the type's
+sign), count/manual adjustments take a signed quantity; foreign ingredients are 404s and missing
+conversions 409s. `getStockLevels` is the on-hand projection (ledger sum joined with par levels,
+`?belowPar=true` keeps ingredients at or below their `reorder_threshold`; archived ingredients
+included — their stock is still real).
+
+### `suppliers` — `suppliers.ts`
+
+Vendor rows: `name` (unique per workspace), nullable `email` / `phone` / `notes`, `is_active`.
+Never hard-deleted through the api (PATCH flips the flag); the `purchase_orders.supplier_id` FK is
+`ON DELETE RESTRICT` so history keeps addressing them. Served by `SuppliersService`; audit +
+`inventory.supplier.*` events on mutations.
+
+### `purchase_orders` / `purchase_order_lines` — `purchaseOrders.ts`, `purchaseOrderLines.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `purchase_orders.workspace_id` | `uuid` not null → `workspaces.id` | cascade |
+| `purchase_orders.supplier_id` | `uuid` not null → `suppliers.id` | **restrict** — financial history |
+| `purchase_orders.status` | `purchase_order_status` enum not null default `draft` | `draft` → `sent` → `received` → `closed`; `cancelled` from draft/sent |
+| `purchase_orders.expected_at` / `received_at` | `timestamptz` | `received_at` stamps on the first receive |
+| `purchase_orders.reference` | `varchar(100)` | client-supplied reference |
+| `purchase_order_lines.purchase_order_id` | `uuid` not null → `purchase_orders.id` | cascade |
+| `purchase_order_lines.ingredient_id` | `uuid` not null → `ingredients.id` | **restrict** — referenced ingredients archive |
+| `purchase_order_lines.quantity` / `unit` | `numeric(14,4)` + `varchar(50)` | the ordered amount in its negotiated unit (must convert to the ingredient's base unit — validated at create so receive can never fail on a missing pair) |
+| `purchase_order_lines.unit_cost` | `integer` not null | minor units per the line's unit |
+| `purchase_order_lines.received_quantity` | `numeric(14,4)` not null default 0 | accumulates in the line's unit |
+
+One line per `(purchase_order_id, ingredient_id)`; orders indexed on `(workspace_id, created_at)`.
+Served by `PurchaseOrdersService`: create (draft, validates supplier/ingredients/conversions),
+`sendPurchaseOrder` / `closePurchaseOrder` / `cancelPurchaseOrder` (single status flips, each
+with its `purchase_order` audit row and `inventory.purchase_order.*` event; re-applying a terminal
+status is a no-op), and `receivePurchaseOrder` — additive receives: each call carries the
+additional amount per line, accumulates `received_quantity`, and writes one `receipt` movement
+per line through the ledger writer on the same transaction (over-receiving is allowed; the ledger
+is the truth). Allowed while `sent` or `received`; the first receive flips the status.
+
+### `recipes` / `recipe_ingredients` — `recipes.ts`, `recipeIngredients.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `recipes.menu_item_id` | `uuid` not null → `menu_items.id` | cascade; workspace scope rides on the item |
+| `recipes.variant_id` | `uuid` → `item_variants.id` | cascade; null = applies to all variants |
+| `recipes.version` | `integer` not null | per (item, variant-nullability) scope; editing inserts `max + 1` |
+| `recipes.yield_qty` | `numeric(14,4)` not null | portions one batch produces |
+| `recipes.is_current` | `boolean` not null default true | flips to the new version row; old versions stay for historical COGS |
+| `recipe_ingredients.recipe_id` | `uuid` not null → `recipes.id` | cascade |
+| `recipe_ingredients.ingredient_id` | `uuid` not null → `ingredients.id` | **restrict** |
+| `recipe_ingredients.quantity` / `unit` | `numeric(14,4)` + `varchar(50)` | per-batch consumption; unit must convert to the base unit (validated at version creation) |
+| `recipe_ingredients.waste_percent` | `integer` not null default 0 | prep loss, 0-100 |
+| `recipe_ingredients.cost_per_base_unit` | `integer` not null | cost snapshot at version creation — a version's recipe cost stays exact after prices move |
+
+The nullable-variant uniques are split into `IS NULL` / `IS NOT NULL` partial index pairs
+(Postgres treats NULLs as distinct in plain uniques): version uniqueness and one current row per
+scope. Served by `RecipesService`: `createRecipe` (next version, flips `is_current`, snapshots
+line costs), `updateRecipe` (PATCH inserts the next version; omitted fields clone the addressed
+version — `ingredients` omitted clones its lines), `getRecipes` (workspace-wide current-only, or
+full version history per item), `getRecipeById` (`?version=` reads history through the addressed
+row's scope). Audit rows are `recipe.created` / `recipe.updated` with caller summaries naming the
+item and version; events `inventory.recipe.created` / `.updated` keyed on the new version row.
+
+### `modifier_ingredient_links` — `modifierIngredientLinks.ts`
+
+Modifier selections deplete stock too (scope item 56): one row per
+`(modifier_id, ingredient_id)` with `quantity` + `unit` (validated against the ingredient's base
+unit). The workspace scope rides on the modifier's group and the ingredient row — the replace
+validates both. Served by `ModifierIngredientLinksService.replaceModifierIngredientLinks`: a
+full-replace PUT (empty list clears), audited once per replace against the modifier
+(`modifier_ingredient_link.updated`, summary naming it) with one
+`inventory.modifier_ingredient.updated` event (payload `{ modifierId }`).
+
+### `stock_counts` / `stock_count_lines` — `stockCounts.ts`, `stockCountLines.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `stock_counts.workspace_id` | `uuid` not null → `workspaces.id` | cascade |
+| `stock_counts.status` | `stock_count_status` enum not null default `open` | `open` → `completed`; partial unique index keeps one open count per workspace |
+| `stock_counts.completed_at` | `timestamptz` | stamped on completion |
+| `stock_count_lines.stock_count_id` | `uuid` not null → `stock_counts.id` | cascade |
+| `stock_count_lines.ingredient_id` | `uuid` not null → `ingredients.id` | **restrict** |
+| `stock_count_lines.counted_quantity` / `unit` | `numeric(14,4)` + `varchar(50)` | the physically observed amount, in the unit it was counted in |
+
+The count sheet lives on the client until completion — no lines are stored while a count is open.
+Served by `StockCountsService`: `createStockCount` (409 while a count is open) and
+`completeStockCount`, which per line reads the theoretical balance from the ledger, converts the
+counted amount into the base unit, and writes the variance (`counted − theoretical`, signed) as
+one `count_adjustment` movement with `source_type = stock_count` — zero-variance lines included
+(the count is the reconciliation record) — all on one transaction with the count flip and the
+`stock_count.completed` audit row. Events: `inventory.stock_count.created` / `.completed` plus
+one `inventory.movement.recorded` per line.
+
+### `par_levels` — `parLevels.ts`
+
+Per-ingredient reorder config: `par_quantity` (what the shelf should hold after a full restock)
+and `reorder_threshold` (the on-hand level at or below which the below-par report lists the
+ingredient), unique per `(workspace_id, ingredient_id)`, cascading with their ingredient (pure
+config). Managed through `IngredientsService` (see above); audited as `par_level`
+`created` / `updated` / `deleted` rows, no events (config).
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -625,6 +794,28 @@ clamped ≥ 0).
 | `catalog_categories` → `menu_items` (as category) | 1:N | set null |
 | `tax_classes` → `menu_items` (as tax class) | 1:N | set null |
 | `kitchen_stations` → `menu_items` (as station) | 1:N | set null |
+| `workspaces` → `suppliers` | 1:N | cascade |
+| `workspaces` → `ingredients` | 1:N | cascade |
+| `suppliers` → `ingredients` (as supplier) | 1:N | set null |
+| `workspaces` → `unit_conversions` | 1:N | cascade |
+| `workspaces` → `stock_movements` | 1:N | cascade |
+| `ingredients` → `stock_movements` | 1:N | cascade (unreachable — referenced ingredients archive) |
+| `user` → `stock_movements` (as actor) | 1:N | set null |
+| `workspaces` → `purchase_orders` | 1:N | cascade |
+| `suppliers` → `purchase_orders` | 1:N | **restrict** (financial history) |
+| `purchase_orders` → `purchase_order_lines` | 1:N | cascade |
+| `ingredients` → `purchase_order_lines` | 1:N | **restrict** |
+| `menu_items` → `recipes` | 1:N | cascade; workspace scope rides on the item |
+| `item_variants` → `recipes` (as variant scope) | 1:N | cascade |
+| `recipes` → `recipe_ingredients` | 1:N | cascade |
+| `ingredients` → `recipe_ingredients` | 1:N | **restrict** |
+| `modifiers` → `modifier_ingredient_links` | 1:N | cascade |
+| `ingredients` → `modifier_ingredient_links` | 1:N | cascade (config rows) |
+| `workspaces` → `stock_counts` | 1:N | cascade |
+| `stock_counts` → `stock_count_lines` | 1:N | cascade |
+| `ingredients` → `stock_count_lines` | 1:N | **restrict** |
+| `workspaces` → `par_levels` | 1:N | cascade |
+| `ingredients` → `par_levels` | 1:N | cascade (config rows) |
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |
@@ -1015,10 +1206,13 @@ explicit joins are the convention, not debt to pay down.
    `use(...)` lines); the workspace-scoped catalog category routes are the first consumers of
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
-2. **Operational data is only starting to land.** The Phase 1 catalog is complete:
+2. **Operational data is landing phase by phase.** The Phase 1 catalog is complete:
    `catalog_categories`, `tax_classes`, `kitchen_stations`, `menu_items`, `item_variants`,
    `modifier_groups`, `modifiers`, `item_modifier_groups`, `modifier_group_nesting`, and
    `availability_windows` are all served and mounted (see the table sections above for the
-   service/route map, and `GET /workspace/catalog/menu` for the composite POS read). Later
-   domains (floor, orders, kitchen, inventory) carry a `workspace_id` FK as each phase lands
-   (`docs/plan/`).
+   service/route map, and `GET /workspace/catalog/menu` for the composite POS read). Phase 2
+   (recipes & inventory) is complete: `ingredients`, `unit_conversions`, `stock_movements`,
+   `suppliers`, `purchase_orders` + lines, `recipes` + lines, `modifier_ingredient_links`,
+   `stock_counts` + lines, and `par_levels` are served and mounted. Depletion on sale is wired
+   in Phase 4 through `InventoryMovementsService.recordMovement`. Later domains (floor,
+   orders, kitchen) carry a `workspace_id` FK as each phase lands (`docs/plan/`).

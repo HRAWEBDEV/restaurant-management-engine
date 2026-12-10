@@ -1,6 +1,9 @@
 # Phase 2 — Recipes & Inventory
 
-Status: **planned** · Depends on: Phases 0, 1 · Milestone: **M3 — recipes & stock tracked**
+Status: **built** · Depends on: Phases 0, 1 · Milestone: **M3 — recipes & stock tracked**
+
+Depletion on sale is the one deferred piece: Phase 4's order-event subscriber calls
+`InventoryMovementsService.recordMovement` (the single ledger writer) — noted in Phase 4.
 
 ## Goal
 
@@ -108,9 +111,48 @@ Events: emit `inventory.movement.recorded` (type, ingredient, qty) for projectio
 
 ## Definition of done
 
-- [ ] Twelve tables migrated with the indexes above; movement ledger append-only.
-- [ ] `InventoryMovementsService.recordMovement` is the single writer (reused later by Phase 4).
-- [ ] Counts, waste, POs, recipes (versioned), modifier depletion links all operable via API.
-- [ ] Stock on hand derives from movements (projection query), verified against a seeded ledger.
-- [ ] Tests green (`bun run test`), typecheck clean, docs updated (`data-model`, `api`,
+- [x] Twelve tables migrated with the indexes above; movement ledger append-only.
+- [x] `InventoryMovementsService.recordMovement` is the single writer (reused later by Phase 4).
+- [x] Counts, waste, POs, recipes (versioned), modifier depletion links all operable via API.
+- [x] Stock on hand derives from movements (projection query), verified against a seeded ledger.
+- [x] Tests green (`bun run test`), typecheck clean, docs updated (`data-model`, `api`,
       product-scope status: Inventory & Recipes → **Built** — depletion wired in Phase 4).
+
+## Decisions taken during the build (2026-12-10)
+
+- **Ledger normalization at write time.** Every movement row stores its quantity already
+  converted into the ingredient's base unit (`unit` denormalizes that base unit), so the
+  on-hand projection is a plain SUM and later conversion-row edits/deletes can never
+  reinterpret history. Conversion lookup is exact-direction only (no implicit inversion —
+  declare both directions when both are needed).
+- **Movement costs.** `stock_movements.unit_cost` is a per-base-unit integer in minor units;
+  PO receives normalize the line's per-ordered-unit cost through the conversion factor
+  (rounded half-up). Exact per-unit accounting stays on the purchase order line.
+- **Events beyond the ledger.** Besides `inventory.movement.recorded` (payload
+  `{ ingredientId, movementSeq }`), the entity mutations mirror the audit vocabulary:
+  `inventory.ingredient.*`, `inventory.recipe.created`/`.updated`, `inventory.supplier.*`,
+  `inventory.purchase_order.created/sent/received/closed/cancelled`,
+  `inventory.stock_count.created/.completed`, and `inventory.modifier_ingredient.updated`.
+  Unit conversions and par levels are audited but emit no events (config, not operational
+  state, like webhook subscriptions).
+- **Audit for the config tables.** The § audit list below gained `unitConversionActivity` and
+  `parLevelActivity` (principle 4: audit every state change); par rows anchor on the
+  ingredient id.
+- **Services beyond the six named in § services.** `UnitConversionsService` (conversion CRUD)
+  and `ModifierIngredientLinksService` (the PUT replacement flow) back the API surface above;
+  par levels fold into `IngredientsService`.
+- **Permission mappings for the unlisted routes.** Conversions and par levels check
+  `inventory:ingredient:update` (ingredient-domain config); the modifier-links PUT checks
+  `inventory:recipe:update` (BOM management). All inventory routes enforce via
+  `requireLevelPermissions` at `organizationWorkspace` level; member grants stay empty until
+  Phase 7 tunes roles.
+- **Ingredient deletion is graceful.** DELETE hard-deletes an unreferenced row; a restrict-FK
+  refusal (recipe/purchase/count line) or a movement reference falls back to archiving — the
+  response's `is_active` shows which happened.
+- **Receive semantics.** Each receive call carries the *additional* amount per line (delta,
+  not cumulative); over-receiving is allowed — the ledger is the truth. Re-applying a
+  terminal PO status is a no-op without an audit row.
+- **RESTRICT cascading note.** Because PO/count/recipe lines RESTRICT on `ingredients.id`,
+  a direct SQL workspace delete can be refused once inventory history references its
+  ingredients (workspace deletion is not an API flow today).
+

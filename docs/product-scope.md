@@ -13,18 +13,19 @@ not separately maintained data.
 The build order for implementing the domains below lives in [docs/plan.md](plan.md) (master
 plan) with one detailed document per phase under `docs/plan/`.
 
-The tenancy foundation is built; the operational domains below are scoped but not implemented.
+The tenancy foundation is built; the operational domains below are scoped as shown.
 
 | Domain | Status | Notes |
 | --- | --- | --- |
 | Identity & auth | **Built** | Better Auth (email/password + username), session cookies, profile management |
 | Tenancy (organizations, workspaces, members) | **Built** | Services + routes for organizations, users, workspaces, and members (list, role update, removal); at-least-one-owner invariant enforced in the service; workspace money-time settings (`currency`/`timezone`/`business_day_boundary`) editable via `PATCH /workspaces/{id}` |
 | Invitations | **Built** | Send/list/revoke/accept shipped as routes (see `docs/api.md`) |
-| Audit log | **Built (partial writers)** | `activity_logs` + `ActivityLogger`; organization/workspace/member/invitation mutations audited |
-| Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, and invitation routes |
-| Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog category/tax class mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
+| Audit log | **Built (partial writers)** | `activity_logs` + `ActivityLogger`; organization/workspace/member/invitation/catalog/inventory mutations audited |
+| Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, invitation routes, direct user creation, and every catalog + inventory route |
+| Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog and inventory mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
 | Catalog | **Built** | Full menu management: categories, tax classes, kitchen stations, items (images, 86 sold-out with auto-expiry), variants with one default per item, modifier groups with selection rules + nesting, item attachments, availability windows with overnight wrap and seasonal scoping, pure price/availability resolution helpers, and the composite `GET /workspace/catalog/menu` POS read (see `docs/data-model.md` / `docs/api.md`) |
-| Floor, Orders, Kitchen, Inventory, Staff, Payments, Reporting | **Planned** | See capabilities below |
+| Inventory & Recipes | **Built (depletion wired in Phase 4)** | Ingredients with base units, explicit unit conversions, the append-only stock movement ledger with the on-hand projection and below-par report, waste/manual adjustments, suppliers, purchase orders with additive receives, versioned recipes with cost snapshots, modifier depletion links, and physical stock counts with variance adjustments (see `docs/data-model.md` / `docs/api.md`) |
+| Floor, Orders, Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities
 

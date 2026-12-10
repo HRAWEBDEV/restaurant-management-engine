@@ -1,12 +1,13 @@
 # Restaurant Management Engine — Agent Guide
 
 `restaurant-manager-api` is a Bun-native, multi-tenant HTTP API for restaurant operations
-(catalog, floor, orders, kitchen, inventory, staff, payments, reporting). It is early-stage:
+(catalog, floor, orders, kitchen, inventory, staff, payments, reporting). It is mid-build:
 auth, organization, user, workspace, member, and invitation routes; the full tenancy schema
 (organizations, workspaces, members, invitations, activity logs); services for those aggregates;
-and a permissions scaffold exist. The operational domain modules (catalog, floor, orders,
-kitchen, inventory, staff, payments, reporting) are not built yet — their delivery plan is
-`docs/plan.md` with one doc per phase under `docs/plan/`.
+a permissions scaffold; and Phases 1-2 of the operational domains — the catalog (M2) and
+recipes & inventory (M3, depletion wired in Phase 4) — are complete. The remaining operational
+domain modules (floor, orders, kitchen, staff, payments, reporting) are not built yet — their
+delivery plan is `docs/plan.md` with one doc per phase under `docs/plan/`.
 
 Design/scope lives in the docs — load them only when the task needs them:
 
@@ -59,14 +60,25 @@ src/middlewares/              authMiddleware (session -> context, 401 NOT_SIGNED
                               workspaceRoleMiddleware (x-workspace-id -> workspace role; owners
                               get implicit admin), requireLevelPermissions (declarative
                               permission middleware) — the org member middleware is consumed
-                              by the invitation routes; the workspace role middleware is wired,
-                              awaiting workspace-scoped mounts
+                              by the invitation and direct-user routes; the workspace role
+                              middleware by every workspace-scoped mount (catalog, inventory,
+                              activity, events, webhooks)
 src/services/                 DB-access classes (organizations, organization members,
                               organization invitations, workspaces, workspace members, users,
                               ActivityLogger, EventLogger, DomainEventsService (SSE backlog),
-                              WebhooksService (subscriptions + delivery queue),
-                              catalogCategories, taxClasses; AccountsService orchestrates
+                              WebhooksService (subscriptions + delivery queue), the catalog
+                              aggregates (categories, tax classes, kitchen stations, menu
+                              items, item variants, modifier groups, item modifier groups,
+                              availability windows, PosMenuService), and the inventory
+                              aggregates (ingredients incl. par levels, unit conversions,
+                              inventory movements — the stock ledger writer, suppliers,
+                              purchase orders, recipes, modifier ingredient links, stock
+                              counts); AccountsService orchestrates
                               organization + default workspace)
+src/services/catalog/         pure resolution helpers (resolveItemPrice,
+                              resolveItemAvailability)
+src/services/inventory/       unit-math helpers (resolveConversionFactor,
+                              convertQuantityToBase — exact-direction conversion rows only)
 src/utils/                    AuthContext helpers, tenant header helpers (organizationContext,
                               workspaceContext — incl. requireWorkspaceContext and the
                               verifyOrganizationIdParam path-param guard), error classes
@@ -79,9 +91,15 @@ src/utils/activityLoggerHelpers.ts  defineActivity / buildChanges / renderSummar
 src/utils/activityDefinitions.ts    per-entity audit definitions (organizationActivity, workspaceActivity, ...)
 src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes, auth guard,
                               organizations/users/workspaces/invitations routes, tenant
-                              middlewares, 404/onError
+                              middlewares, workspace-scoped catalog + inventory + feed
+                              mounts, 404/onError
 src/v1/api/routes/*.ts        route modules per domain (auth, organizations, users, workspaces,
-                              invitations, catalog, activity, events (SSE), webhooks wired)
+                              invitations, catalog — categories, tax classes, kitchen
+                              stations, menu items, item variants, modifier groups, item
+                              modifier groups, availability, POS menu — inventory:
+                              ingredients, unit conversions, stock/waste/adjustments,
+                              suppliers, purchase orders, recipes, modifier links, counts,
+                              par levels — activity, events (SSE), webhooks wired)
 static/                       served at /static/* (serveStatic); uploaded assets, not committed
 src/v1/utils/apiErrorResponse.ts  errorResponseSchema + createErrorResponse
 auth-schema.ts                Better Auth tables + user Zod schemas (generated)
@@ -184,9 +202,25 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `src/events/channels.ts`; they are fire-and-forget and must never fail a mutation. The
   catalog mutations (categories, tax classes, kitchen stations, menu items incl. the 86
   `sold_out`/`restocked` transitions, item variants, modifier groups + modifiers incl.
-  the composition verbs attached/detached/nested/unnested, and availability windows) are
-  the current producers. Webhook subscription changes are audited but emit no events
-  (config, not operational state).
+  the composition verbs attached/detached/nested/unnested, and availability windows) and
+  the inventory mutations (ingredients, recipes incl. version bumps, suppliers, purchase
+  orders incl. lifecycle transitions, modifier depletion links, stock counts; every
+  `stock_movements` insert emits `inventory.movement.recorded`) are the current producers.
+  Unit conversions, par levels, and webhook subscription changes are audited but emit no
+  events (config, not operational state).
+- Inventory: the `stock_movements` ledger is append-only and the single source of truth —
+  on-hand stock is a projection (SQL sum of signed quantities), never a stored column;
+  `InventoryMovementsService.recordMovement` is its only writer and the seam Phase 4's
+  order-depletion subscriber calls (transaction-scoped, composes inside a caller's
+  transaction; the event returns un-dispatched for the caller to dispatch post-commit).
+  Movement quantities are normalized to the ingredient's base unit at write time through
+  `unit_conversions` (exact-direction rows only; a missing pair is a 409, never a silent
+  assumption). Ingredient deletion archives when anything references the row (movements,
+  or a recipe/purchase/count line via the restrict FKs caught as SQLSTATE 23503/23001);
+  changing an ingredient's base unit is refused while movements exist. Recipes are
+  versioned: create/PATCH insert the next version row and flip `is_current`; lines snapshot
+  the ingredient cost. PO receives are additive (delta per line); waste/manual adjustments
+  carry mandatory reasons and stay admin-only.
 - Webhooks: subscriptions are workspace-scoped under `webhook:manage` (admin-granted);
   secrets are AES-256-GCM encrypted at rest (`WEBHOOK_ENCRYPTION_KEY`, see
   `src/utils/webhookSecrets.ts`) and returned exactly once on create. Delivery is
@@ -209,7 +243,11 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `catalog:station:*`, `catalog:item:*` — the sold-out toggle and image upload check
   `catalog:item:update` — `catalog:modifier:*` for groups, modifiers, attachments,
   and nesting, and `catalog:availability:*` for windows; the composite menu read checks
-  `catalog:read`), activity
+  `catalog:read`) and inventory (`inventory:read`, `inventory:ingredient:*`,
+  `inventory:recipe:*`, `inventory:supplier:*`, `inventory:purchase:*`,
+  `inventory:count:*` — waste checks `inventory:waste:record`, manual adjustments
+  `inventory:adjust:create`; conversions and par levels check
+  `inventory:ingredient:update`, modifier links `inventory:recipe:update`), activity
   (`activity:read`, every role), events (`event:read`, every role), and webhooks
   (`webhook:manage`, admin only) routes. The organization-scoped direct user creation route
   enforces `organization:user:create` the same way. No other route or
@@ -233,16 +271,21 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   role updates, and removal, users, workspaces, invitations, catalog — categories, tax
   classes, kitchen stations, menu items incl. image upload and the 86 sold-out toggle,
   item variants, modifier groups with modifiers/nesting and item attachments, availability
-  windows, and the composite `GET /workspace/catalog/menu` POS read —
-  activity feed, SSE events stream, webhooks). Phase 1 (catalog) is complete; the remaining
-  operational domain modules (floor, orders, kitchen, inventory, staff, payments, reporting)
-  are not built yet — see `docs/plan.md`. `ActivityLogger` is called from the organizations,
-  workspaces, members, invitations, catalog, tax class, kitchen station, menu item, item
-  variant, modifier group, item modifier group, availability window, and webhooks services;
-  `EventLogger` from the catalog services (categories, tax classes, stations, items, item
-  variants, modifier groups + modifiers, availability windows — the current producers).
-  Pure resolution helpers live in `src/services/catalog/` (`resolveItemPrice`,
-  `resolveItemAvailability`); `PosMenuService` serves the composite menu read.
+  windows, and the composite `GET /workspace/catalog/menu` POS read — inventory —
+  ingredients, unit conversions, stock/waste/adjustments, suppliers, purchase orders with
+  the send/receive/close/cancel lifecycle, versioned recipes, modifier depletion links,
+  stock counts, par levels — activity feed, SSE events stream, webhooks). Phases 1-2
+  (catalog, recipes & inventory) are complete; the remaining operational domain modules
+  (floor, orders, kitchen, staff, payments, reporting) are not built yet — see
+  `docs/plan.md`. `ActivityLogger` is called from the organizations, workspaces, members,
+  invitations, catalog, tax class, kitchen station, menu item, item variant, modifier
+  group, item modifier group, availability window, ingredients (incl. par levels),
+  unit conversions, suppliers, purchase orders, recipes, modifier ingredient links, stock
+  counts, and webhooks services; `EventLogger` from the catalog and inventory services
+  (the current producers). Pure resolution helpers live in `src/services/catalog/`
+  (`resolveItemPrice`, `resolveItemAvailability`) and the unit-math helpers in
+  `src/services/inventory/` (`resolveConversionFactor`, `convertQuantityToBase`);
+  `PosMenuService` serves the composite menu read.
 - Domain tables lack `relations()` by convention (see `docs/data-model.md` § Known gaps); the
   former missing-index debt is paid down (org members by user, invitations by email+status and
   inviter, workspaces by organization, workspace members by workspace and organization).
