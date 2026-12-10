@@ -122,7 +122,9 @@ the table, `selectXSchema` / `insertXSchema` (server-managed fields omitted) / `
 | `added_by` | `text` → `user.id` | `ON DELETE SET NULL`; set by the server, never the client |
 
 Unique: `(organization_id, user_id)` — one membership per user per organization. Also carries the
-composite `(id, organization_id)` unique key consumed by `workspace_members`.
+composite `(id, organization_id)` unique key consumed by `workspace_members`, and an index on
+`user_id` (the user's memberships across organizations — previously only covered as the second
+unique-index column).
 
 ### `organization_invitations` — `organizationInvitations.ts`
 
@@ -139,7 +141,9 @@ composite `(id, organization_id)` unique key consumed by `workspace_members`.
 
 Partial unique index: `(organization_id, invited_user_email) WHERE status = 'pending'` — at most
 one **live** invitation per address per organization. Terminal-status rows are kept as history, so
-re-inviting inserts a fresh pending row instead of overwriting.
+re-inviting inserts a fresh pending row instead of overwriting. Also indexed on
+`(invited_user_email, status)` (the invitee inbox lookup) and `invited_by` (the inviter's sent
+invitations).
 
 The invitation is keyed by email, so the invitee does **not** need an account at invite time; the
 account is matched by email (case-insensitive) when the invitation is accepted — the
@@ -164,12 +168,19 @@ There is no scheduler: a `pending` row past `expires_at` is expired lazily on re
 | `name` | `varchar(100)` not null | |
 | `slug` | `varchar(150)` not null unique | Globally unique; server-generated like organization slugs |
 | `description` | `text` | |
+| `currency` | `varchar(3)` not null default `'USD'` | ISO-4217 alphabetic code; input validated as 3 uppercase letters. Money stays integer minor units; orders/payments/EOD/reporting read this |
+| `timezone` | `varchar(64)` not null default `'UTC'` | IANA name; input validated by asking `Intl.DateTimeFormat` to accept it |
+| `business_day_boundary` | `varchar(5)` not null default `'00:00'` | Local time-of-day (`HH:MM`) a business day rolls over; reporting buckets timestamps by it |
 | `created_by` | `text` → `user.id` | `ON DELETE SET NULL`; not constrained to be a member |
 | `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
 
-Also carries the composite `(id, organization_id)` unique key. `organizationId` is immutable in
-`updateWorkspaceSchema` (`pick({ id, name, description })`) — and effectively unchangeable while
-workspace members exist, because the composite FK from `workspace_members` rejects the update.
+Also carries the composite `(id, organization_id)` unique key and an index on `organization_id`
+(the organization's workspaces — previously only covered as the second composite-unique-key
+column). `organizationId` is immutable in `updateWorkspaceSchema`
+(`pick({ id, name, description, currency, timezone, businessDayBoundary })`) — and effectively
+unchangeable while workspace members exist, because the composite FK from `workspace_members`
+rejects the update. Settings changes go through `PATCH /workspaces/{id}` (`workspace:update`) and
+are diffed into the `workspace.updated` audit row.
 
 ### `workspace_members` — `workspaceMembers.ts`
 
@@ -184,9 +195,10 @@ workspace members exist, because the composite FK from `workspace_members` rejec
 | `added_by` | `text` → `user.id` | `ON DELETE SET NULL` |
 
 Unique: `(organization_member_id, workspace_id)`. Cross-organization rows are impossible: both
-composite FKs must agree on `organization_id`. `insertWorkspaceMemberSchema` omits
-`organizationId` (the service derives it from the workspace) and `addedBy` (set by the server
-from the session).
+composite FKs must agree on `organization_id`. Indexed on `workspace_id` (a workspace's
+memberships — previously only the second unique-index column) and `organization_id` (tenant
+scans). `insertWorkspaceMemberSchema` omits `organizationId` (the service derives it from the
+workspace) and `addedBy` (set by the server from the session).
 
 ### `activity_logs` — `activityLogs.ts`
 
@@ -456,8 +468,10 @@ Enforcement status:
   grant, so any member of the workspace can read its audit context.
 - The organization member routes are guarded by ownership rather than permission strings:
   `PATCH|DELETE /organizations/{id}/members/{memberId}` are owner-only and refuse self
-  role-change/self-removal; `GET /organizations/{id}/members` is readable by members, with
-  signed-in non-members getting a limited view.
+  role-change/self-removal; on top of that the service rejects demoting or removing the
+  organization's only owner with a `ConflictError` (checked inside the mutation's transaction),
+  so an organization always keeps at least one owner. `GET /organizations/{id}/members` is
+  readable by members, with signed-in non-members getting a limited view.
 - `GET /organization/invitations`, `POST /organization/invitations`, and
   `POST /organization/invitations/{invitationId}/revoke` enforce
   `organization:invitation:read` / `organization:member:invite` /
@@ -678,9 +692,19 @@ Enforced by the database today:
 - At most one default tax class per workspace
   (`tax_classes_workspace_default_unique` on `workspace_id WHERE is_default = true`).
 
+Enforced by the service layer (on the mutation's transaction):
+
+- **An organization always has at least one `owner`.** Demoting or removing the only owner
+  raises `ConflictError` from `OrganizationMembersService.updateOrganizationRole` /
+  `removeOrganizationMember`. The owner-only member routes additionally refuse self
+  role-change/self-removal, so through today's routes the caller is always a surviving owner;
+  the service check is the authoritative guard for any future caller (e.g. a transfer-ownership
+  endpoint).
+
 Expected but **not** enforced:
 
-- An organization always has at least one `owner` (and at most one).
+- An organization has at most one `owner` (multiple owners are legal today; promoting a second
+  owner is allowed).
 - `workspaces.created_by` / `added_by` / `invited_by` refer to members of the relevant organization.
 - A user cannot be invited to an organization they already belong to.
 - Workspace slugs are unique only globally, not per organization.
@@ -688,26 +712,22 @@ Expected but **not** enforced:
 ## Known gaps and follow-ups
 
 Previously listed gaps have been closed: invitation acceptance is shipped (see Canonical
-flows), and the schema-export cleanups are done — `organizationRoleEnum` / `workspaceRoleEnum`
+flows), the schema-export cleanups are done — `organizationRoleEnum` / `workspaceRoleEnum`
 renames, the `updateWorkspaceMemberSchema` spelling fix, and the narrowed invitation/member
-insert schemas. Domain schemas intentionally declare no `relations()`; explicit joins are the
-convention, not debt to pay down.
+insert schemas — and the two Phase 0 pay-down items landed 2026-12-10: the "at least one owner"
+invariant is enforced in `OrganizationMembersService` (see Constraints and invariants), and the
+missing indexes exist (`organization_members (user_id)`,
+`organization_invitations (invited_user_email, status)`, `organization_invitations (invited_by)`,
+`workspaces (organization_id)`, `workspace_members (workspace_id)`,
+`workspace_members (organization_id)`). Domain schemas intentionally declare no `relations()`;
+explicit joins are the convention, not debt to pay down.
 
-1. **The "at least one owner" invariant is not enforced.** It is only incidentally preserved:
-   the owner-only member routes refuse self role-change and self-removal. Enforce it explicitly
-   in the service layer (role update/removal/transfer) or add a transfer-ownership flow —
-   planned as Phase 0 work (`docs/plan/00-foundations.md`).
-2. **Missing indexes.** Add `organization_members (user_id)` (only covered as the second
-   unique-index column today), `organization_invitations (invited_user_email, status)`,
-   `organization_invitations (invited_by)`, `workspaces (organization_id)`,
-   `workspace_members (workspace_id)`, `workspace_members (organization_id)` — planned as
-   Phase 0 work.
-3. **`workspaceRoleMiddleware` consumers are arriving.** `organizationMemberMiddleware` is
+1. **`workspaceRoleMiddleware` consumers are arriving.** `organizationMemberMiddleware` is
    consumed by the organization-scoped invitation routes (mounted between the two
    `use(...)` lines); the workspace-scoped catalog category routes are the first consumers of
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
-4. **Operational data is only starting to land.** `catalog_categories` and `tax_classes` are
+2. **Operational data is only starting to land.** `catalog_categories` and `tax_classes` are
    the first workspace-scoped domain tables, both served and mounted
    (`CatalogCategoriesService` at `/api/v1/workspace/catalog/categories...`,
    `TaxClassesService` at `/api/v1/workspace/catalog/tax-classes...`). The remaining Phase 1

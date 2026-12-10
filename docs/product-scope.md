@@ -18,7 +18,7 @@ The tenancy foundation is built; the operational domains below are scoped but no
 | Domain | Status | Notes |
 | --- | --- | --- |
 | Identity & auth | **Built** | Better Auth (email/password + username), session cookies, profile management |
-| Tenancy (organizations, workspaces, members) | **Built** | Services + routes for organizations, users, workspaces, and members (list, role update, removal) |
+| Tenancy (organizations, workspaces, members) | **Built** | Services + routes for organizations, users, workspaces, and members (list, role update, removal); at-least-one-owner invariant enforced in the service; workspace money-time settings (`currency`/`timezone`/`business_day_boundary`) editable via `PATCH /workspaces/{id}` |
 | Invitations | **Built** | Send/list/revoke/accept shipped as routes (see `docs/api.md`) |
 | Audit log | **Built (partial writers)** | `activity_logs` + `ActivityLogger`; organization/workspace/member/invitation mutations audited |
 | Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, and invitation routes |

@@ -4,6 +4,7 @@ import {
   varchar,
   timestamp,
   uniqueIndex,
+  index,
   text,
   snakeCase,
 } from "drizzle-orm/pg-core";
@@ -49,6 +50,13 @@ const organizationInvitations = snakeCase.table(
     uniqueIndex("organization_invitations_pending_unique")
       .on(table.organizationId, table.invitedUserEmail)
       .where(sql`${table.status} = 'pending'`),
+    // The invitee inbox: pending invitations addressed to an email.
+    index("organization_invitations_email_status_idx").on(
+      table.invitedUserEmail,
+      table.status,
+    ),
+    // The inviter's sent invitations.
+    index("organization_invitations_invited_by_idx").on(table.invitedBy),
   ],
 );
 

@@ -325,7 +325,7 @@ const updateOrganizationMemberRoleRoute = createRoute({
   tags: ["organizations"],
   summary: "Update the role of an organization member",
   description:
-    "Changes a member's organization role. Only the organization owner can change member roles; owners cannot change their own role, so an organization is never left without an owner. Requests outside the caller's memberships and memberships from another organization are reported as not found.",
+    "Changes a member's organization role. Only the organization owner can change member roles; owners cannot change their own role, and demoting the organization's only owner is rejected as a conflict, so an organization always keeps at least one owner. Requests outside the caller's memberships and memberships from another organization are reported as not found.",
   request: {
     params: z.object({
       id: z.uuid(),
@@ -366,6 +366,15 @@ const updateOrganizationMemberRoleRoute = createRoute({
         },
       },
     },
+    409: {
+      description:
+        "The member is the organization's only owner; an organization always keeps at least one owner",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
     404: {
       description:
         "Organization not found, the caller is not a member of it, or the membership does not exist in it",
@@ -392,7 +401,7 @@ const removeOrganizationMemberRoute = createRoute({
   tags: ["organizations"],
   summary: "Remove a member from an organization",
   description:
-    "Removes an organization membership. Only the organization owner can remove members; owners cannot remove their own membership, so an organization is never left without an owner. Requests outside the caller's memberships and memberships from another organization are reported as not found.",
+    "Removes an organization membership. Only the organization owner can remove members; owners cannot remove their own membership, and removing the organization's only owner is rejected as a conflict, so an organization always keeps at least one owner. Requests outside the caller's memberships and memberships from another organization are reported as not found.",
   request: {
     params: z.object({
       id: z.uuid(),
@@ -411,6 +420,15 @@ const removeOrganizationMemberRoute = createRoute({
     403: {
       description:
         "The caller is a member but not the organization owner, or an owner trying to remove their own membership",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description:
+        "The member is the organization's only owner; an organization always keeps at least one owner",
       content: {
         "application/json": {
           schema: errorResponseSchema,

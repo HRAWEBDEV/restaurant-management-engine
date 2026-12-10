@@ -1,9 +1,11 @@
 # Phase 0 — Foundations Hardening
 
-Status: **in progress** (mount zones, handler context helpers, the domain permission
-catalog, test factories, and the events scaffold — `domain_events`, post-commit bus,
-EventLogger, the SSE channel, and the pulled-forward webhook subscription/delivery
-layer — shipped; workspace settings and DB gap pay-down pending) · Depends on: nothing ·
+Status: **complete** (shipped 2026-12: mount zones, handler context helpers, the domain permission
+catalog, test factories, the events scaffold — `domain_events`, post-commit bus, `EventLogger`, the
+SSE channel, and the pulled-forward webhook subscription/delivery layer — plus the DB gap pay-down:
+the six missing indexes and the service-enforced at-least-one-owner invariant, and workspace
+money-time settings: `currency` / `timezone` / `business_day_boundary` on `workspaces`, validated
+and editable via `PATCH /workspaces/{id}`) · Depends on: nothing ·
 Milestone: **M1 — hardened platform**
 
 ## Goal
@@ -66,12 +68,17 @@ the catalogs — never assert the in-progress grant lists themselves (`docs/test
 
 ### 4. DB gap pay-down (from `docs/data-model.md` § Known gaps)
 
-- Add the missing indexes: `organization_members (user_id)`,
+Done 2026-12-10:
+
+- Added the missing indexes: `organization_members (user_id)`,
   `organization_invitations (invited_user_email, status)`, `organization_invitations (invited_by)`,
   `workspaces (organization_id)`, `workspace_members (workspace_id)`,
   `workspace_members (organization_id)`.
-- Decide and implement the **owner invariant**: an organization must keep at least one `owner`
-  (service-level check on role update/removal/transfer; transfer-ownership endpoint optional).
+- Implemented the **owner invariant** at the service level: demoting or removing an
+  organization's only owner raises `ConflictError` from
+  `OrganizationMembersService.updateOrganizationRole` / `removeOrganizationMember`, checked
+  inside the mutation's transaction. (A transfer-ownership endpoint stays optional/deferred —
+  promoting a second owner is the supported path today.)
 - No work left on the schema-export cleanups — the `organizationRoleEnum`/`workspaceRoleEnum`
   renames, the `updateWorkspaceMemberSchema` spelling fix, and the narrowed invitation/member
   insert schemas already landed.
@@ -130,10 +137,12 @@ the feed answers *who changed it and what moved*. Activity logs are currently wr
 
 ### 6. Workspace settings for money & time
 
-- Extend `workspaces` (or add a 1:1 `workspace_settings` table — prefer columns on `workspaces`
-  for now): `currency` (varchar 3, ISO-4217, default `USD`), `timezone` (IANA name, default
-  `UTC`), `business_day_boundary` (time-of-day, default `00:00`). Orders, payments, EOD close,
-  and reporting all read these instead of hardcoding.
+Done 2026-12-10 as columns on `workspaces` (no 1:1 table): `currency` (varchar 3, ISO-4217,
+default `USD`, validated as 3 uppercase letters), `timezone` (IANA name, varchar 64, default
+`UTC`, validated by asking `Intl.DateTimeFormat` to accept it), `business_day_boundary`
+(varchar 5 `HH:MM`, default `00:00`, validated by regex). Editable through the existing
+`PATCH /workspaces/{id}` (`workspace:update`), diffed into the `workspace.updated` audit row;
+orders, payments, EOD close, and reporting read these instead of hardcoding.
 
 ### 7. Test factories
 
@@ -145,8 +154,8 @@ the feed answers *who changed it and what moved*. Activity logs are currently wr
 
 ## Audit & events
 
-- New `defineActivity` definitions: `workspaceActivity` gains currency/timezone fields if
-  settings land as columns; no other audit changes.
+- `workspaceActivity` gained `currency` / `timezone` / `businessDayBoundary` in its diff
+  allowlist (settings landed as columns on `workspaces`); no other audit changes.
 - The first event producers are the already-landed catalog mutations (categories, tax
   classes): each mutation transaction writes its audit row plus a notification-only
   `domain_events` row, then dispatches post-commit. The scaffold ships with a self-test
@@ -182,7 +191,7 @@ the feed answers *who changed it and what moved*. Activity logs are currently wr
 - [x] All future-mount zones documented in `src/v1/api/index.ts`; `requireWorkspaceContext` and
       the path-param guard available (`requireLevelPermissions` already exists — reuse it).
 - [x] Permission catalog declared for all eight domains, with behavior tests derived from it.
-- [ ] Remaining `docs/data-model.md` § Known gaps closed: missing indexes added, the
+- [x] Remaining `docs/data-model.md` § Known gaps closed: missing indexes added, the
       at-least-one-owner invariant enforced.
 - [x] `domain_events` table migrated; scaffold published/subscribe works in a transaction test.
 - [x] Activity feed endpoint live (`GET /workspace/activity`) with tests; catalog mutations
@@ -190,6 +199,6 @@ the feed answers *who changed it and what moved*. Activity logs are currently wr
       `GET /workspace/events`, webhook enqueue + delivery worker with signed payloads,
       retries, dead-letter, redelivery — the Phase 9 § 1 decisions, pulled forward) are
       listening.
-- [ ] Workspace currency/timezone/business-day settings exist and are validated.
+- [x] Workspace currency/timezone/business-day settings exist and are validated.
 - [x] Test factories exist and are used by at least one existing suite.
-- [ ] `bun run typecheck` and `bun run test` pass; `docs/data-model.md` / `docs/api.md` updated.
+- [x] `bun run typecheck` and `bun run test` pass; `docs/data-model.md` / `docs/api.md` updated.

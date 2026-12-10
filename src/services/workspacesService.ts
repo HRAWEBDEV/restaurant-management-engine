@@ -108,9 +108,44 @@ const createWorkspaceResponseSchema = z.object({
 
 type CreateWorkspaceResponse = z.infer<typeof createWorkspaceResponseSchema>;
 
+/**
+ * Whether Intl accepts the value as a time zone — the practical test for an
+ * IANA name (the runtime ships full tz data, so links and aliases resolve
+ * too).
+ */
+function isSupportedTimezone(value: string) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const updateWorkspaceSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().nullable().optional(),
+  currency: z
+    .string()
+    .regex(/^[A-Z]{3}$/, "currency must be a 3-letter ISO-4217 code")
+    .openapi({ example: "EUR" })
+    .optional(),
+  timezone: z
+    .string()
+    .refine(
+      isSupportedTimezone,
+      "timezone must be a valid IANA time zone name",
+    )
+    .openapi({ example: "America/New_York" })
+    .optional(),
+  businessDayBoundary: z
+    .string()
+    .regex(
+      /^([01]\d|2[0-3]):[0-5]\d$/,
+      "business day boundary must be HH:MM (00:00 to 23:59)",
+    )
+    .openapi({ example: "04:00" })
+    .optional(),
 });
 
 type UpdateWorkspaceInput = z.infer<typeof updateWorkspaceSchema>;
@@ -318,13 +353,14 @@ class WorkspacesService {
   }
 
   /**
-   * Updates a workspace's name and/or description by id. A changed name
+   * Updates a workspace's name, description, and/or money-time settings
+   * (currency, timezone, business-day boundary) by id. A changed name
    * regenerates the workspace slug.
    *
    * Permissions are enforced by the route layer; this method only scopes access
    * to the caller's organization membership. Returns the updated row, the
-   * current row when no update fields are given, or null when the workspace
-   * does not exist or the caller cannot access it.
+   * current row when nothing actually differs, or null when the workspace does
+   * not exist or the caller cannot access it.
    *
    * Each mutation runs with a `workspace.updated` activity row on the same
    * transaction, diffed against the pre-update row.
@@ -344,8 +380,17 @@ class WorkspacesService {
     const name = props.name;
     const nameChanged =
       name !== undefined && name !== existingWorkspace.name;
+    const settingsChanged =
+      (props.description !== undefined &&
+        props.description !== existingWorkspace.description) ||
+      (props.currency !== undefined &&
+        props.currency !== existingWorkspace.currency) ||
+      (props.timezone !== undefined &&
+        props.timezone !== existingWorkspace.timezone) ||
+      (props.businessDayBoundary !== undefined &&
+        props.businessDayBoundary !== existingWorkspace.businessDayBoundary);
 
-    if (!nameChanged && props.description === undefined) {
+    if (!nameChanged && !settingsChanged) {
       return { workspace: existingWorkspace };
     }
 
@@ -359,7 +404,12 @@ class WorkspacesService {
       return await this.db.transaction(async (tx) => {
         const [workspace] = await tx
           .update(workspaces)
-          .set({ description: props.description })
+          .set({
+            description: props.description,
+            currency: props.currency,
+            timezone: props.timezone,
+            businessDayBoundary: props.businessDayBoundary,
+          })
           .where(eq(workspaces.id, props.id))
           .returning();
 
@@ -396,6 +446,9 @@ class WorkspacesService {
               name,
               slug,
               description: props.description,
+              currency: props.currency,
+              timezone: props.timezone,
+              businessDayBoundary: props.businessDayBoundary,
             })
             .where(eq(workspaces.id, props.id))
             .returning();

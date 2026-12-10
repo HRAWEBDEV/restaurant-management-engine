@@ -184,7 +184,7 @@ const updateWorkspaceRoute = createRoute({
   tags: ["workspaces"],
   summary: "Update a workspace the signed in user can reach",
   description:
-    "Updates the name and/or description. A changed name regenerates the workspace slug. Requests outside the caller's memberships are reported as not found; callers whose roles do not grant workspace:update are rejected as forbidden.",
+    "Updates the name, description, and/or money-time settings (currency, timezone, business-day boundary). A changed name regenerates the workspace slug; requests where no field actually differs return the current row. Orders, payments, end-of-day close, and reporting read the settings instead of hardcoding currency/timezone behavior. Requests outside the caller's memberships are reported as not found; callers whose roles do not grant workspace:update are rejected as forbidden.",
   request: {
     params: z.object({
       id: z.uuid(),
@@ -200,7 +200,8 @@ const updateWorkspaceRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Workspace updated, or unchanged when no fields were set",
+      description:
+        "Workspace updated, or unchanged when no submitted field differs",
       content: {
         "application/json": {
           schema: updateWorkspaceResponseSchema,

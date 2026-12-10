@@ -5,6 +5,7 @@ import {
   unique,
   timestamp,
   text,
+  index,
 } from "drizzle-orm/pg-core";
 import { createSchemaFactory } from "drizzle-orm/zod";
 import { organizations } from "./organizations";
@@ -48,6 +49,9 @@ const organizationMembers = snakeCase.table(
       table.id,
       table.organizationId,
     ),
+    // The user's memberships across organizations; only covered as the second
+    // unique-index column otherwise.
+    index("organization_members_user_id_idx").on(table.userId),
   ],
 );
 

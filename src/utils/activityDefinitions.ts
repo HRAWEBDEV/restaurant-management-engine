@@ -27,12 +27,14 @@ const organizationActivity = defineActivity<Organization>()({
 /**
  * Audit definition for workspaces. Actions are the legal verbs recorded on
  * activity rows; `diff` is the field allowlist captured in `changes`; the
- * summary is rendered once at write time and never regenerated.
+ * summary is rendered once at write time and never regenerated. Money-time
+ * settings changes (currency, timezone, business-day boundary) are part of
+ * the diff so the feed shows exactly what moved.
  */
 const workspaceActivity = defineActivity<Workspace>()({
   entityType: "workspace",
   actions: ["created", "updated", "deleted"],
-  diff: ["name", "slug", "description"],
+  diff: ["name", "slug", "description", "currency", "timezone", "businessDayBoundary"],
   summarize: ({ action, actor, before, after }) => {
     const name = after?.name ?? before?.name;
 

@@ -382,6 +382,96 @@ describe("PATCH /workspaces/{id}", () => {
 
     expect(response.status).toBe(400);
   });
+
+  it("updates the money-time settings and persists them", async () => {
+    const { cookie } = await signUp();
+    const { workspace } = await createOrganization(cookie);
+
+    const response = await app.request(`/api/v1/workspaces/${workspace.id}`, {
+      method: "PATCH",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({
+        currency: "EUR",
+        timezone: "Europe/Berlin",
+        businessDayBoundary: "05:00",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      workspace: {
+        currency: string;
+        timezone: string;
+        businessDayBoundary: string;
+      };
+    }>(response);
+    expect(body.workspace).toMatchObject({
+      currency: "EUR",
+      timezone: "Europe/Berlin",
+      businessDayBoundary: "05:00",
+    });
+
+    const [row] = await testDb
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, workspace.id));
+    expect(row?.currency).toBe("EUR");
+    expect(row?.timezone).toBe("Europe/Berlin");
+    expect(row?.businessDayBoundary).toBe("05:00");
+  });
+
+  it("rejects invalid settings with 400", async () => {
+    const { cookie } = await signUp();
+    const { workspace } = await createOrganization(cookie);
+
+    const invalidBodies = [
+      { currency: "eu" },
+      { currency: "EURO" },
+      { timezone: "Not/AZone" },
+      { businessDayBoundary: "24:00" },
+      { businessDayBoundary: "4:00" },
+      { businessDayBoundary: "04:0" },
+    ];
+
+    for (const body of invalidBodies) {
+      const response = await app.request(`/api/v1/workspaces/${workspace.id}`, {
+        method: "PATCH",
+        headers: { ...jsonHeaders(), cookie },
+        body: JSON.stringify(body),
+      });
+
+      expect(response.status).toBe(400);
+    }
+  });
+
+  it("returns the current row when no submitted field differs", async () => {
+    const { cookie } = await signUp();
+    const { workspace } = await createOrganization(cookie);
+    const logsBefore = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+
+    const response = await app.request(`/api/v1/workspaces/${workspace.id}`, {
+      method: "PATCH",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({ name: workspace.name, currency: "USD" }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      workspace: { name: string; slug: string; currency: string };
+    }>(response);
+    expect(body.workspace.name).toBe(workspace.name);
+    expect(body.workspace.slug).toBe(workspace.slug);
+    expect(body.workspace.currency).toBe("USD");
+
+    const logsAfter = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+    expect(logsAfter).toHaveLength(logsBefore.length);
+  });
 });
 
 describe("GET /workspaces/{id}/members", () => {

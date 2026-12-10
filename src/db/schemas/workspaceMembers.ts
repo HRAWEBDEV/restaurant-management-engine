@@ -6,6 +6,7 @@ import {
   snakeCase,
   text,
   foreignKey,
+  index,
 } from "drizzle-orm/pg-core";
 import { createSchemaFactory } from "drizzle-orm/zod";
 import { z } from "@hono/zod-openapi";
@@ -52,6 +53,11 @@ const workspaceMembers = snakeCase.table(
         organizationMembers.organizationId,
       ],
     }).onDelete("cascade"),
+    // A workspace's memberships; only covered as the second unique-index
+    // column otherwise.
+    index("workspace_members_workspace_id_idx").on(table.workspaceId),
+    // Tenant scans by organization.
+    index("workspace_members_organization_id_idx").on(table.organizationId),
   ],
 );
 

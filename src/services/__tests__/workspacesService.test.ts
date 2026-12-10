@@ -10,6 +10,7 @@ import {
 } from "../../db/__tests__/helpers/factories";
 import { activityLogs } from "../../db/schemas/activityLogs";
 import { workspaceMembers } from "../../db/schemas/workspaceMembers";
+import { workspaces } from "../../db/schemas/workspaces";
 import { WorkspacesService } from "../workspacesService";
 
 const workspacesService = new WorkspacesService(testDb);
@@ -198,5 +199,99 @@ describe("WorkspacesService.updateWorkspace", () => {
       name: { from: "Downtown", to: "Harbor" },
       slug: { from: workspace.slug, to: updated?.slug },
     });
+  });
+
+  it("defaults the money-time settings on create", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+
+    expect(workspace.currency).toBe("USD");
+    expect(workspace.timezone).toBe("UTC");
+    expect(workspace.businessDayBoundary).toBe("00:00");
+  });
+
+  it("updates the money-time settings and writes the audit diff", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+
+    const { workspace: updated } = await workspacesService.updateWorkspace({
+      id: workspace.id,
+      userId: owner.id,
+      currency: "EUR",
+      timezone: "America/New_York",
+      businessDayBoundary: "04:00",
+    });
+
+    expect(updated).toMatchObject({
+      currency: "EUR",
+      timezone: "America/New_York",
+      businessDayBoundary: "04:00",
+    });
+
+    const [row] = await testDb
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, workspace.id));
+    expect(row?.currency).toBe("EUR");
+    expect(row?.timezone).toBe("America/New_York");
+    expect(row?.businessDayBoundary).toBe("04:00");
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+    const updateLogs = logs.filter((log) => log.action === "updated");
+    expect(updateLogs).toHaveLength(1);
+    expect(updateLogs[0]?.changes).toEqual({
+      currency: { from: "USD", to: "EUR" },
+      timezone: { from: "UTC", to: "America/New_York" },
+      businessDayBoundary: { from: "00:00", to: "04:00" },
+    });
+  });
+
+  it("returns the current row and writes no audit row when no field differs", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const workspace = await createTestWorkspace(
+      testDb,
+      organization.id,
+      owner.id,
+    );
+    const logsBefore = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+
+    const { workspace: updated } = await workspacesService.updateWorkspace({
+      id: workspace.id,
+      userId: owner.id,
+      name: workspace.name,
+      currency: "USD",
+      timezone: "UTC",
+      businessDayBoundary: "00:00",
+    });
+
+    expect(updated).toMatchObject({
+      id: workspace.id,
+      name: workspace.name,
+      currency: "USD",
+    });
+
+    const logsAfter = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+    expect(logsAfter).toHaveLength(logsBefore.length);
   });
 });

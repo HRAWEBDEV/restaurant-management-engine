@@ -229,12 +229,16 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `ActivityLogger` is called from the organizations, workspaces, members, invitations,
   catalog, tax class, and webhooks services; `EventLogger` from the catalog and tax class
   services (the current producers).
-- Domain tables lack `relations()` by convention and several indexes (see
-  `docs/data-model.md` § Known gaps).
-- "At least one organization owner" is not enforced anywhere except incidentally: the
-  owner-only member role-update route (`PATCH /organizations/{id}/members/{memberId}`)
-  rejects an owner changing their own role, and the member removal route
-  (`DELETE /organizations/{id}/members/{memberId}`) refuses self-removal.
+- Domain tables lack `relations()` by convention (see `docs/data-model.md` § Known gaps); the
+  former missing-index debt is paid down (org members by user, invitations by email+status and
+  inviter, workspaces by organization, workspace members by workspace and organization).
+- "At least one organization owner" is enforced in the service
+  (`OrganizationMembersService.updateOrganizationRole` / `removeOrganizationMember` raise
+  `ConflictError` on the mutation's transaction when the target is the only owner); the
+  owner-only member routes additionally refuse self role-change/self-removal, and
+  `PATCH /workspaces/{id}` now also edits the workspace money-time settings
+  (`currency` ISO-4217 / `timezone` IANA / `businessDayBoundary` `HH:MM`, all validated,
+  diffed into the `workspace.updated` audit row).
 - Invitation acceptance is implemented in `OrganizationInvitationsService.acceptInvite`
   (case-insensitive email matching, "not already a member" check, membership insert via
   `OrganizationMembersService.addOrganizationMember`, `invitation.accepted` + `member.created`

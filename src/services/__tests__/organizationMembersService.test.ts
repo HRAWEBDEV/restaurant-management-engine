@@ -111,6 +111,14 @@ describe("OrganizationMembersService.updateOrganizationRole", () => {
       testDb,
       owner.id,
     );
+    // The update demotes the creator, so a second owner must remain.
+    const otherOwner = await createTestUser(testDb);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: otherOwner.id,
+      role: "owner",
+      addedBy: owner.id,
+    });
 
     const { member } = await membersService.updateOrganizationRole({
       id: membership.id,
@@ -154,6 +162,14 @@ describe("OrganizationMembersService.updateOrganizationRole", () => {
       testDb,
       owner.id,
     );
+    // The update demotes the creator, so a second owner must remain.
+    const otherOwner = await createTestUser(testDb);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: otherOwner.id,
+      role: "owner",
+      addedBy: owner.id,
+    });
 
     await membersService.updateOrganizationRole({
       id: membership.id,
@@ -183,6 +199,14 @@ describe("OrganizationMembersService.updateOrganizationRole", () => {
       testDb,
       owner.id,
     );
+    // The update demotes the creator, so a second owner must remain.
+    const otherOwner = await createTestUser(testDb);
+    await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: otherOwner.id,
+      role: "owner",
+      addedBy: owner.id,
+    });
 
     await expect(
       testDb.transaction(async (tx) => {
@@ -211,6 +235,74 @@ describe("OrganizationMembersService.updateOrganizationRole", () => {
       .from(activityLogs)
       .where(eq(activityLogs.entityId, membership.id));
     expect(logs).toHaveLength(0);
+  });
+
+  it("rejects demoting the organization's only owner with a conflict", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization, membership } = await createTestOrganization(
+      testDb,
+      owner.id,
+    );
+
+    await expect(
+      membersService.updateOrganizationRole({
+        id: membership.id,
+        organizationId: organization.id,
+        role: "admin",
+        actorUserId: owner.id,
+      }),
+    ).rejects.toMatchObject({ name: "ConflictError" });
+
+    const [unchanged] = await testDb
+      .select()
+      .from(organizationMembers)
+      .where(eq(organizationMembers.id, membership.id));
+    expect(unchanged?.role).toBe("owner");
+  });
+
+  it("allows demoting an owner while another owner remains", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const secondOwner = await createTestUser(testDb);
+    const secondMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: secondOwner.id,
+      role: "owner",
+      addedBy: owner.id,
+    });
+
+    const { member } = await membersService.updateOrganizationRole({
+      id: secondMembership.id,
+      organizationId: organization.id,
+      role: "member",
+      actorUserId: owner.id,
+    });
+
+    expect(member).toMatchObject({
+      id: secondMembership.id,
+      role: "member",
+    });
+  });
+
+  it("allows promoting a member to owner when the organization has one owner", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const memberUser = await createTestUser(testDb);
+    const membership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: memberUser.id,
+      role: "member",
+      addedBy: owner.id,
+    });
+
+    const { member } = await membersService.updateOrganizationRole({
+      id: membership.id,
+      organizationId: organization.id,
+      role: "owner",
+      actorUserId: owner.id,
+    });
+
+    expect(member).toMatchObject({ id: membership.id, role: "owner" });
   });
 });
 
@@ -444,5 +536,47 @@ describe("OrganizationMembersService.removeOrganizationMember", () => {
       .from(activityLogs)
       .where(eq(activityLogs.entityId, membership.id));
     expect(logs).toHaveLength(0);
+  });
+
+  it("rejects removing the organization's only owner with a conflict", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization, membership } = await createTestOrganization(
+      testDb,
+      owner.id,
+    );
+
+    await expect(
+      membersService.removeOrganizationMember({
+        id: membership.id,
+        organizationId: organization.id,
+        actorUserId: owner.id,
+      }),
+    ).rejects.toMatchObject({ name: "ConflictError" });
+
+    const [stillOwner] = await testDb
+      .select()
+      .from(organizationMembers)
+      .where(eq(organizationMembers.id, membership.id));
+    expect(stillOwner?.role).toBe("owner");
+  });
+
+  it("allows removing an owner while another owner remains", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+    const secondOwner = await createTestUser(testDb);
+    const secondMembership = await addOrganizationMember(testDb, {
+      organizationId: organization.id,
+      userId: secondOwner.id,
+      role: "owner",
+      addedBy: owner.id,
+    });
+
+    const { member } = await membersService.removeOrganizationMember({
+      id: secondMembership.id,
+      organizationId: organization.id,
+      actorUserId: owner.id,
+    });
+
+    expect(member).toMatchObject({ id: secondMembership.id });
   });
 });

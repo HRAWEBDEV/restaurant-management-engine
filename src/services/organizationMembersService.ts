@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, ne, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { DBExecutor } from "../db/connect";
 import {
@@ -149,6 +149,30 @@ class OrganizationMembersService {
   constructor(private readonly db: DBExecutor) {}
 
   /**
+   * Whether any member other than `excludeMemberId` holds the owner role in
+   * the organization. Called inside the mutation's transaction so the
+   * "at least one owner" invariant is decided against uncommitted state.
+   */
+  private async hasOtherOwner(
+    tx: DBExecutor,
+    props: { organizationId: string; excludeMemberId: string },
+  ): Promise<boolean> {
+    const [otherOwner] = await tx
+      .select({ id: organizationMembers.id })
+      .from(organizationMembers)
+      .where(
+        and(
+          eq(organizationMembers.organizationId, props.organizationId),
+          eq(organizationMembers.role, "owner"),
+          ne(organizationMembers.id, props.excludeMemberId),
+        ),
+      )
+      .limit(1);
+
+    return otherOwner !== undefined;
+  }
+
+  /**
    * Returns the memberships of an organization, oldest join first, joined with
    * the organization, the member's user row, and the user who added them
    * (`addedByUser`, null when unknown). Optionally narrowed by user or role.
@@ -215,7 +239,9 @@ class OrganizationMembersService {
   /**
    * Updates the role of an organization membership by id, scoped to the given
    * organization — a membership id from another organization is reported as
-   * missing. Authorization is enforced by the route layer. The update and an
+   * missing. Authorization is enforced by the route layer. Demoting the
+   * organization's only owner is rejected with a conflict, so an organization
+   * always keeps at least one owner. The update and an
    * `organization_member.updated` activity row run on one transaction, diffed
    * against the pre-update row. Returns the updated row or null when the
    * membership does not exist in the organization.
@@ -239,6 +265,21 @@ class OrganizationMembersService {
 
       if (!before) {
         return { member: null };
+      }
+
+      // Demoting the last owner would leave the organization ownerless;
+      // promote another member first.
+      if (
+        before.role === "owner" &&
+        props.role !== "owner" &&
+        !(await this.hasOtherOwner(tx, {
+          organizationId: props.organizationId,
+          excludeMemberId: before.id,
+        }))
+      ) {
+        throw new ConflictError(
+          "an organization must keep at least one owner",
+        );
       }
 
       const [member] = await tx
@@ -312,10 +353,12 @@ class OrganizationMembersService {
   /**
    * Deletes an organization membership by id, scoped to the given organization
    * — a membership id from another organization is reported as missing.
-   * Authorization is enforced by the route layer. The delete and an
-   * `organization_member.deleted` activity row run on one transaction, diffed
-   * against the pre-delete row. Returns the deleted row or null when the
-   * membership does not exist in the organization.
+   * Authorization is enforced by the route layer. Removing the organization's
+   * only owner is rejected with a conflict, so an organization always keeps
+   * at least one owner. The delete and an `organization_member.deleted`
+   * activity row run on one transaction, diffed against the pre-delete row.
+   * Returns the deleted row or null when the membership does not exist in the
+   * organization.
    */
   async removeOrganizationMember(
     props: RemoveOrganizationMemberProps,
@@ -336,6 +379,20 @@ class OrganizationMembersService {
 
       if (!before) {
         return { member: null };
+      }
+
+      // Removing the last owner would leave the organization ownerless;
+      // transfer ownership first.
+      if (
+        before.role === "owner" &&
+        !(await this.hasOtherOwner(tx, {
+          organizationId: props.organizationId,
+          excludeMemberId: before.id,
+        }))
+      ) {
+        throw new ConflictError(
+          "an organization must keep at least one owner",
+        );
       }
 
       const [member] = await tx
