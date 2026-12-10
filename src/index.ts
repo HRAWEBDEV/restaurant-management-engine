@@ -6,6 +6,14 @@ import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
 import { serveStatic } from "@hono/bun";
 import { apiV1Routes } from "./v1/api";
+import {
+  registerChannelSubscribers,
+  unregisterChannelSubscribers,
+} from "./events/channels";
+import {
+  startWebhookDeliveryWorker,
+  stopWebhookDeliveryWorker,
+} from "./events/webhookDeliveryWorker";
 import { logger, requestLogger, toError } from "./utils/logger";
 
 const app = new OpenAPIHono();
@@ -38,6 +46,8 @@ app.use("static/*", serveStatic({ root: "./" }));
 async function stopApp(exitCode: number = 1) {
   logger.info("Stopping app...");
   try {
+    unregisterChannelSubscribers();
+    stopWebhookDeliveryWorker();
     if (server) {
       await server.stop();
       server = null;
@@ -54,6 +64,11 @@ async function stopApp(exitCode: number = 1) {
 async function startApp() {
   try {
     await testConnection();
+    // Channel consumers on the post-commit bus (SSE fan-out, webhook
+    // enqueue) and the table-driven delivery worker (~5s poll, triggered
+    // immediately per committed event for low latency).
+    registerChannelSubscribers();
+    startWebhookDeliveryWorker();
     server = Bun.serve({
       fetch: app.fetch,
       port: PORT,

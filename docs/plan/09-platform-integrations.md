@@ -1,6 +1,7 @@
 # Phase 9 — Platform & Integrations
 
-Status: **planned** · Depends on: all prior phases · Milestone: **M10 — platform-ready**
+Status: **planned** (the § 1 subscription/delivery layer shipped 2026-12, pulled forward
+into the Phase 0 window) · Depends on: all prior phases · Milestone: **M10 — platform-ready**
 
 ## Goal
 
@@ -20,8 +21,13 @@ pass (rate limits, request logging, readiness).
 Status: **pulled forward** — decided 2026-12 to land the subscription/delivery layer
 alongside the Phase 0 event scaffold instead of waiting for this phase. Phase 0 ships the
 durable `domain_events` log, the post-commit bus, and the channel consumers (SSE stream,
-webhook enqueue trigger). The subscription/delivery decisions below are settled — do not
-re-litigate them:
+webhook enqueue trigger). **Shipped 2026-12**: `domain_events` + `EventLogger` + bus,
+catalog category/tax class producers, `GET /workspace/events` (cursor reconnect), and the
+full subscription/delivery layer below — workspace-scoped subscriptions under
+`webhook:manage` (`GET|POST /workspace/webhooks`, `PATCH|DELETE /{id}`,
+`GET /{id}/deliveries`, `POST /{id}/deliveries/{deliveryId}/redeliver`), AES-256-GCM
+secrets, signed delivery, the backoff/dead-letter ladder, and the table-driven worker.
+The subscription/delivery decisions below are settled — do not re-litigate them:
 
 - **Payloads are notification-only** (entity id + type + seq). Webhook consumers refetch
   state through the normal API; the delivery is a pointer, not a data dump.

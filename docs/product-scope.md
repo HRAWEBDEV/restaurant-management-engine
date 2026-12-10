@@ -22,6 +22,7 @@ The tenancy foundation is built; the operational domains below are scoped but no
 | Invitations | **Built** | Send/list/revoke/accept shipped as routes (see `docs/api.md`) |
 | Audit log | **Built (partial writers)** | `activity_logs` + `ActivityLogger`; organization/workspace/member/invitation mutations audited |
 | Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, and invitation routes |
+| Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog category/tax class mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
 | Catalog, Floor, Orders, Kitchen, Inventory, Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities

@@ -1,5 +1,6 @@
 import type { TaxClass } from "../db/schemas/taxClasses";
 import type { CatalogCategory } from "../db/schemas/catalogCategories";
+import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
 import type { Organization } from "../db/schemas/organizations";
@@ -141,6 +142,34 @@ const taxClassActivity = defineActivity<TaxClass>()({
 
 type TaxClassActivityAction = (typeof taxClassActivity)["actions"][number];
 
+/**
+ * Audit definition for webhook subscriptions. The summary names the target
+ * host so a feed stays readable; the signing secret is never part of the
+ * diff — its ciphertext changes on every rotation and carries no readable
+ * meaning.
+ */
+const webhookSubscriptionActivity = defineActivity<WebhookSubscription>()({
+  entityType: "webhook_subscription",
+  actions: ["created", "updated", "deleted"],
+  diff: ["url", "eventTypes", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const url = after?.url ?? before?.url;
+    let target = "";
+    if (url) {
+      try {
+        target = ` "${new URL(url).hostname}"`;
+      } catch {
+        target = "";
+      }
+    }
+
+    return `${actor} ${action} webhook subscription${target}`;
+  },
+});
+
+type WebhookSubscriptionActivityAction =
+  (typeof webhookSubscriptionActivity)["actions"][number];
+
 export type {
   WorkspaceActivityAction,
   OrganizationActivityAction,
@@ -149,6 +178,7 @@ export type {
   WorkspaceMemberActivityAction,
   CatalogCategoryActivityAction,
   TaxClassActivityAction,
+  WebhookSubscriptionActivityAction,
 };
 export {
   workspaceActivity,
@@ -158,4 +188,5 @@ export {
   workspaceMemberActivity,
   catalogCategoryActivity,
   taxClassActivity,
+  webhookSubscriptionActivity,
 };

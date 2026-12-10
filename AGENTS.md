@@ -46,8 +46,14 @@ bun run auth:generate  # regenerate auth-schema.ts from the Better Auth config
 src/index.ts                  entrypoint: PORT check, requestId/cors/secureHeaders, apiV1, static, Bun.serve, shutdown
 src/auth.ts                   betterAuth (Drizzle adapter, email/password, username + openAPI plugins)
 src/db/connect.ts             Bun.SQL client + drizzle; exports db, DBExecutor, testConnection, closeConnection
-src/db/schemas/*.ts           one file per table: table + Zod schemas + types
+src/db/schemas/*.ts           one file per table: table + Zod schemas + types (incl. domainEvents,
+                              webhookSubscriptions, webhookDeliveries)
 src/db/utils/trackChanges.ts  created_at / updated_at columns
+src/events/                   the domain events machinery: eventTypes (typed registry),
+                              eventEnvelope (channel envelope), bus (post-commit, fire-and-forget),
+                              sseRegistry (live fan-out), webhookEnqueue + channels (bus
+                              consumers, registered at startup, never as import side effects),
+                              webhookDeliveryWorker (table-driven poll + trigger, ~5s)
 src/middlewares/              authMiddleware (session -> context, 401 NOT_SIGNED_IN),
                               organizationMemberMiddleware (x-organization-id -> membership row),
                               workspaceRoleMiddleware (x-workspace-id -> workspace role; owners
@@ -57,22 +63,25 @@ src/middlewares/              authMiddleware (session -> context, 401 NOT_SIGNED
                               awaiting workspace-scoped mounts
 src/services/                 DB-access classes (organizations, organization members,
                               organization invitations, workspaces, workspace members, users,
-                              ActivityLogger; AccountsService orchestrates organization +
-                              default workspace)
+                              ActivityLogger, EventLogger, DomainEventsService (SSE backlog),
+                              WebhooksService (subscriptions + delivery queue),
+                              catalogCategories, taxClasses; AccountsService orchestrates
+                              organization + default workspace)
 src/utils/                    AuthContext helpers, tenant header helpers (organizationContext,
                               workspaceContext — incl. requireWorkspaceContext and the
                               verifyOrganizationIdParam path-param guard), error classes
                               (InternalError, NotFoundError, ForbiddenError, ConflictError),
-                              AssetStorage (save/remove files under static/)
+                              AssetStorage (save/remove files under static/),
+                              webhookSecrets (AES-256-GCM secret encryption + HMAC signing)
 src/utils/roles-permissions/  per-role permission strings + checkLevelPermissions +
                               domainPermissions (pre-declared operational-domain vocabulary)
 src/utils/activityLoggerHelpers.ts  defineActivity / buildChanges / renderSummary audit helpers
-src/utils/activityDefinitions.ts    per-entity audit definitions (organizationActivity, workspaceActivity)
+src/utils/activityDefinitions.ts    per-entity audit definitions (organizationActivity, workspaceActivity, ...)
 src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes, auth guard,
                               organizations/users/workspaces/invitations routes, tenant
                               middlewares, 404/onError
 src/v1/api/routes/*.ts        route modules per domain (auth, organizations, users, workspaces,
-                              invitations wired)
+                              invitations, catalog, activity, events (SSE), webhooks wired)
 static/                       served at /static/* (serveStatic); uploaded assets, not committed
 src/v1/utils/apiErrorResponse.ts  errorResponseSchema + createErrorResponse
 auth-schema.ts                Better Auth tables + user Zod schemas (generated)
@@ -165,7 +174,23 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   (constructed with the same transaction as the mutation), calling `recordChange(...)` with the
   entity's definition from `src/utils/activityDefinitions.ts` (e.g. `organizationActivity`),
   whose `diff` allowlist is declared with `defineActivity(...)`. Reports and tickets remain
-  derived projections of domain events; event emission is not implemented yet.
+  derived projections of domain events.
+- Events: operational state changes also write an append-only `domain_events` row via
+  `EventLogger` on the same transaction (payload is notification-only: the entity id keyed
+  per entity), with types declared in the typed registry `src/events/eventTypes.ts` mirroring
+  the audit vocabulary (`domain.entity.action`), and dispatch the committed row on the
+  post-commit bus (`src/events/bus.ts`) — never before commit. Channel consumers (SSE
+  fan-out, webhook enqueue -> delivery worker) are registered at startup via
+  `src/events/channels.ts`; they are fire-and-forget and must never fail a mutation. The
+  catalog category/tax class mutations are the current producers. Webhook subscription
+  changes are audited but emit no events (config, not operational state).
+- Webhooks: subscriptions are workspace-scoped under `webhook:manage` (admin-granted);
+  secrets are AES-256-GCM encrypted at rest (`WEBHOOK_ENCRYPTION_KEY`, see
+  `src/utils/webhookSecrets.ts`) and returned exactly once on create. Delivery is
+  table-driven (`webhook_deliveries`, unique on `(subscription_id, event_seq)`), signed
+  with `X-RM-Signature: t=<unix>,v1=<hmac-sha256>` over `timestamp.body`, retried on the
+  ~1m/5m/30m/2h ladder, dead-lettered after 5 attempts, and manually redeliverable.
+  Retention, replay tooling, and secret rotation stay in Phase 9.
 
 ## Known issues (fix only when touching that module)
 
@@ -176,7 +201,11 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   checked at `organizationWorkspace` level from both membership rows, with the organization owner's
   implicit workspace admin applied by `effectiveWorkspaceRole`). The organization-scoped
   invitation routes enforce permissions declaratively via `requireLevelPermissions` route
-  middleware (`organization:invitation:read`, `organization:member:invite`). No other route or
+  middleware (`organization:invitation:read`, `organization:member:invite`), as do the workspace-
+  scoped catalog (`catalog:read`, `catalog:category:*`, `catalog:tax:*`), activity
+  (`activity:read`, every role), events (`event:read`, every role), and webhooks
+  (`webhook:manage`, admin only) routes. The organization-scoped direct user creation route
+  enforces `organization:user:create` the same way. No other route or
   service enforces permissions yet.
 - Tenant context: `organizationMemberMiddleware` (resolves `x-organization-id`, sets
   `userOrganizationMember`) and `workspaceRoleMiddleware` (resolves `x-workspace-id`, sets
@@ -194,9 +223,12 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   matters: `workspaceRoleMiddleware` reads the membership row `organizationMemberMiddleware`
   sets.
 - All currently planned route modules are wired (auth, organizations incl. member listing,
-  role updates, and removal, users, workspaces, invitations). The operational domain modules
-  are not built yet — see `docs/plan.md`. `ActivityLogger` is called from the organizations,
-  workspaces, members, and invitations services (role updates and removals audited).
+  role updates, and removal, users, workspaces, invitations, catalog, activity feed, SSE
+  events stream, webhooks). The remaining operational domain modules (floor, orders,
+  kitchen, inventory, staff, payments, reporting) are not built yet — see `docs/plan.md`.
+  `ActivityLogger` is called from the organizations, workspaces, members, invitations,
+  catalog, tax class, and webhooks services; `EventLogger` from the catalog and tax class
+  services (the current producers).
 - Domain tables lack `relations()` by convention and several indexes (see
   `docs/data-model.md` § Known gaps).
 - "At least one organization owner" is not enforced anywhere except incidentally: the
@@ -225,7 +257,8 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
 ## Environment and runtime
 
 - `.env` is gitignored and auto-loaded by Bun. Required keys: `PORT`, `DATABASE_URL`,
-  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`.
+  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `WEBHOOK_ENCRYPTION_KEY` (base64, 32 bytes —
+  encrypts webhook signing secrets; the test preload pins its own key).
 - Postgres via `DATABASE_URL`; drizzle-kit targets the `public` schema.
 - Smoke check after `bun run dev`: `GET /api/v1/health`, OpenAPI at `/api/v1/doc`, UI at
   `/api/v1/doc/ui`.

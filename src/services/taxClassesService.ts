@@ -10,6 +10,8 @@ import { taxClassActivity } from "../utils/activityDefinitions";
 import { ConflictError } from "../utils/ConflictError";
 import { isUniqueViolation } from "../utils/dbErrors";
 import { InternalError } from "../utils/InternalError";
+import { dispatchDomainEvent } from "../events/bus";
+import { EventLogger } from "./eventLoggerService";
 import { ActivityLogger } from "./activityLoggerService";
 import { UsersService } from "./usersService";
 
@@ -167,7 +169,7 @@ class TaxClassesService {
     const actorLabel = await this.getActorLabel(props.userId);
 
     try {
-      return await this.db.transaction(async (tx) => {
+      const { taxClass, event } = await this.db.transaction(async (tx) => {
         const existing = await tx
           .select({ id: taxClasses.id, isDefault: taxClasses.isDefault })
           .from(taxClasses)
@@ -210,8 +212,20 @@ class TaxClassesService {
           after: taxClass,
         });
 
-        return { taxClass };
+        const event = await new EventLogger(tx).record({
+          organizationId,
+          workspaceId: props.workspaceId,
+          type: "catalog.tax_class.created",
+          payload: { taxClassId: taxClass.id },
+          actorUserId: props.userId,
+        });
+
+        return { taxClass, event };
       });
+
+      dispatchDomainEvent(event);
+
+      return { taxClass };
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictError(
@@ -281,7 +295,7 @@ class TaxClassesService {
     const actorLabel = await this.getActorLabel(props.userId);
 
     try {
-      return await this.db.transaction(async (tx) => {
+      const { taxClass, event } = await this.db.transaction(async (tx) => {
         if (promote) {
           await tx
             .update(taxClasses)
@@ -319,8 +333,20 @@ class TaxClassesService {
           after: taxClass,
         });
 
-        return { taxClass };
+        const event = await new EventLogger(tx).record({
+          organizationId,
+          workspaceId: props.workspaceId,
+          type: "catalog.tax_class.updated",
+          payload: { taxClassId: taxClass.id },
+          actorUserId: props.userId,
+        });
+
+        return { taxClass, event };
       });
+
+      dispatchDomainEvent(event);
+
+      return { taxClass };
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictError(
@@ -364,7 +390,9 @@ class TaxClassesService {
 
     const actorLabel = await this.getActorLabel(props.userId);
 
-    return await this.db.transaction(async (tx) => {
+    const { taxClass, events } = await this.db.transaction(async (tx) => {
+      const events: Array<Awaited<ReturnType<EventLogger["record"]>>> = [];
+
       const [taxClass] = await tx
         .delete(taxClasses)
         .where(
@@ -387,6 +415,16 @@ class TaxClassesService {
         entityId: taxClass.id,
         before: existing,
       });
+
+      events.push(
+        await new EventLogger(tx).record({
+          organizationId,
+          workspaceId: props.workspaceId,
+          type: "catalog.tax_class.deleted",
+          payload: { taxClassId: taxClass.id },
+          actorUserId: props.userId,
+        }),
+      );
 
       if (existing.isDefault) {
         const [remaining] = await tx
@@ -417,11 +455,27 @@ class TaxClassesService {
             after: promoted,
             summary: `${actorLabel} made tax class "${promoted.name}" the workspace default`,
           });
+
+          events.push(
+            await new EventLogger(tx).record({
+              organizationId,
+              workspaceId: props.workspaceId,
+              type: "catalog.tax_class.updated",
+              payload: { taxClassId: promoted.id },
+              actorUserId: props.userId,
+            }),
+          );
         }
       }
 
-      return { taxClass };
+      return { taxClass, events };
     });
+
+    for (const event of events) {
+      dispatchDomainEvent(event);
+    }
+
+    return { taxClass };
   }
 
   /**

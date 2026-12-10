@@ -16,6 +16,8 @@ import {
 import { organizationUsersRoutes } from "./routes/organizationUsers";
 import { permissionsRoutes } from "./routes/permissions";
 import { activityRoutes } from "./routes/activity";
+import { eventsRoutes } from "./routes/events";
+import { webhooksRoutes } from "./routes/webhooks";
 import { catalogCategoriesRoutes } from "./routes/catalogCategories";
 import { taxClassesRoutes } from "./routes/taxClasses";
 import { organizationsRoutes } from "./routes/organizations";
@@ -115,6 +117,16 @@ apiV1Routes.route("/", taxClassesRoutes);
 // activity:read is granted to every workspace role, so any member can read
 // the audit context behind workspace-scoped events.
 apiV1Routes.route("/", activityRoutes);
+
+// workspace-scoped SSE event stream: same mount pattern; event:read is
+// granted to every workspace role (the stream is the live counterpart of
+// the activity feed).
+apiV1Routes.route("/", eventsRoutes);
+
+// workspace-scoped webhook subscription management: same mount pattern;
+// webhook:manage is granted only to the workspace admin role (and the
+// organization owner's implicit admin).
+apiV1Routes.route("/", webhooksRoutes);
 
 // global error handling, keep this after all routes
 apiV1Routes.notFound((c) => new NotFoundError().handle(c));

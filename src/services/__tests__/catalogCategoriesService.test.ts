@@ -8,6 +8,7 @@ import {
 } from "../../db/__tests__/helpers/factories";
 import { activityLogs } from "../../db/schemas/activityLogs";
 import { catalogCategories } from "../../db/schemas/catalogCategories";
+import { domainEvents } from "../../db/schemas/domainEvents";
 import { ConflictError } from "../../utils/ConflictError";
 import { CatalogCategoriesService } from "../catalogCategoriesService";
 
@@ -382,5 +383,80 @@ describe("CatalogCategoriesService.reorderCategories", () => {
     expect(logs.filter((log) => log.summary.includes("reordered"))).toHaveLength(
       0,
     );
+  });
+});
+
+describe("CatalogCategoriesService domain events", () => {
+  it("writes a notification-only event on create, archive, and reorder", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const starters = await createCategory(workspace.id, owner.id, "Starters");
+    const mains = await createCategory(workspace.id, owner.id, "Mains");
+
+    await catalogCategoriesService.archiveCategory({
+      id: starters.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+    await catalogCategoriesService.reorderCategories({
+      workspaceId: workspace.id,
+      userId: owner.id,
+      categoryIds: [mains.id, starters.id],
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, workspace.id))
+      .orderBy(domainEvents.seq);
+    const types = events.map((event) => event.type);
+
+    // The reorder swaps both categories (0 <-> 1), so each writes its own
+    // updated event, mirroring its audit row.
+    expect(types).toEqual([
+      "catalog.category.created",
+      "catalog.category.created",
+      "catalog.category.archived",
+      "catalog.category.updated",
+      "catalog.category.updated",
+    ]);
+    for (const event of events) {
+      expect(event.actorUserId).toBe(owner.id);
+      expect(Object.keys(event.payload)).toHaveLength(1);
+    }
+    expect(events[0]?.payload).toEqual({ categoryId: starters.id });
+    expect(events[2]?.payload).toEqual({ categoryId: starters.id });
+    expect(events[3]?.payload).toEqual({ categoryId: starters.id });
+    expect(events[4]?.payload).toEqual({ categoryId: mains.id });
+  });
+
+  it("writes no event for a no-change update or an already archived category", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const starters = await createCategory(workspace.id, owner.id, "Starters");
+
+    await catalogCategoriesService.updateCategory({
+      id: starters.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+      name: "Starters",
+    });
+    await catalogCategoriesService.archiveCategory({
+      id: starters.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+    await catalogCategoriesService.archiveCategory({
+      id: starters.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, workspace.id));
+    expect(events.map((event) => event.type)).toEqual([
+      "catalog.category.created",
+      "catalog.category.archived",
+    ]);
   });
 });

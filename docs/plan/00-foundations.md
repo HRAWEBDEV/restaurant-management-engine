@@ -1,8 +1,10 @@
 # Phase 0 — Foundations Hardening
 
 Status: **in progress** (mount zones, handler context helpers, the domain permission
-catalog, and test factories shipped; events, workspace settings, and DB gap pay-down
-pending) · Depends on: nothing · Milestone: **M1 — hardened platform**
+catalog, test factories, and the events scaffold — `domain_events`, post-commit bus,
+EventLogger, the SSE channel, and the pulled-forward webhook subscription/delivery
+layer — shipped; workspace settings and DB gap pay-down pending) · Depends on: nothing ·
+Milestone: **M1 — hardened platform**
 
 ## Goal
 
@@ -182,9 +184,12 @@ the feed answers *who changed it and what moved*. Activity logs are currently wr
 - [x] Permission catalog declared for all eight domains, with behavior tests derived from it.
 - [ ] Remaining `docs/data-model.md` § Known gaps closed: missing indexes added, the
       at-least-one-owner invariant enforced.
-- [ ] `domain_events` table migrated; scaffold published/subscribe works in a transaction test.
-- [ ] Activity feed endpoint live (`GET /workspace/activity`) with tests; catalog mutations
-      emit their first `domain_events` rows.
+- [x] `domain_events` table migrated; scaffold published/subscribe works in a transaction test.
+- [x] Activity feed endpoint live (`GET /workspace/activity`) with tests; catalog mutations
+      emit their first `domain_events` rows, and the channel consumers (SSE
+      `GET /workspace/events`, webhook enqueue + delivery worker with signed payloads,
+      retries, dead-letter, redelivery — the Phase 9 § 1 decisions, pulled forward) are
+      listening.
 - [ ] Workspace currency/timezone/business-day settings exist and are validated.
 - [x] Test factories exist and are used by at least one existing suite.
 - [ ] `bun run typecheck` and `bun run test` pass; `docs/data-model.md` / `docs/api.md` updated.

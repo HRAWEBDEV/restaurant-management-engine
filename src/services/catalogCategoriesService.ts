@@ -10,6 +10,8 @@ import { catalogCategoryActivity } from "../utils/activityDefinitions";
 import { ConflictError } from "../utils/ConflictError";
 import { isUniqueViolation } from "../utils/dbErrors";
 import { InternalError } from "../utils/InternalError";
+import { dispatchDomainEvent } from "../events/bus";
+import { EventLogger } from "./eventLoggerService";
 import { ActivityLogger } from "./activityLoggerService";
 import { UsersService } from "./usersService";
 
@@ -180,7 +182,7 @@ class CatalogCategoriesService {
     const actorLabel = await this.getActorLabel(props.userId);
 
     try {
-      return await this.db.transaction(async (tx) => {
+      const { category, event } = await this.db.transaction(async (tx) => {
         const [category] = await tx
           .insert(catalogCategories)
           .values({
@@ -204,8 +206,20 @@ class CatalogCategoriesService {
           after: category,
         });
 
-        return { category };
+        const event = await new EventLogger(tx).record({
+          organizationId,
+          workspaceId: props.workspaceId,
+          type: "catalog.category.created",
+          payload: { categoryId: category.id },
+          actorUserId: props.userId,
+        });
+
+        return { category, event };
       });
+
+      dispatchDomainEvent(event);
+
+      return { category };
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictError("category name already exists in this workspace");
@@ -268,7 +282,7 @@ class CatalogCategoriesService {
     const actorLabel = await this.getActorLabel(props.userId);
 
     try {
-      return await this.db.transaction(async (tx) => {
+      const { category, event } = await this.db.transaction(async (tx) => {
         const [category] = await tx
           .update(catalogCategories)
           .set(values)
@@ -294,8 +308,20 @@ class CatalogCategoriesService {
           after: category,
         });
 
-        return { category };
+        const event = await new EventLogger(tx).record({
+          organizationId,
+          workspaceId: props.workspaceId,
+          type: "catalog.category.updated",
+          payload: { categoryId: category.id },
+          actorUserId: props.userId,
+        });
+
+        return { category, event };
       });
+
+      dispatchDomainEvent(event);
+
+      return { category };
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new ConflictError("category name already exists in this workspace");
@@ -340,7 +366,7 @@ class CatalogCategoriesService {
 
     const actorLabel = await this.getActorLabel(props.userId);
 
-    return await this.db.transaction(async (tx) => {
+    const { category, event } = await this.db.transaction(async (tx) => {
       const [category] = await tx
         .update(catalogCategories)
         .set({ isActive: false })
@@ -366,8 +392,20 @@ class CatalogCategoriesService {
         after: category,
       });
 
-      return { category };
+      const event = await new EventLogger(tx).record({
+        organizationId,
+        workspaceId: props.workspaceId,
+        type: "catalog.category.archived",
+        payload: { categoryId: category.id },
+        actorUserId: props.userId,
+      });
+
+      return { category, event };
     });
+
+    dispatchDomainEvent(event);
+
+    return { category };
   }
 
   /**
@@ -419,8 +457,9 @@ class CatalogCategoriesService {
       props.categoryIds.map((id, index) => [id, index] as const),
     );
 
-    return await this.db.transaction(async (tx) => {
+    const { categories, events } = await this.db.transaction(async (tx) => {
       const updatedById = new Map<string, typeof catalogCategories.$inferSelect>();
+      const events: Array<Awaited<ReturnType<EventLogger["record"]>>> = [];
 
       for (const category of existing) {
         const nextPosition = targetPositions.get(category.id) ?? -1;
@@ -451,6 +490,16 @@ class CatalogCategoriesService {
           summary: `${actorLabel} reordered category "${updated.name}"`,
         });
 
+        events.push(
+          await new EventLogger(tx).record({
+            organizationId,
+            workspaceId: props.workspaceId,
+            type: "catalog.category.updated",
+            payload: { categoryId: updated.id },
+            actorUserId: props.userId,
+          }),
+        );
+
         updatedById.set(updated.id, updated);
       }
 
@@ -458,8 +507,14 @@ class CatalogCategoriesService {
         .map((id) => updatedById.get(id))
         .filter((category) => category !== undefined);
 
-      return { categories };
+      return { categories, events };
     });
+
+    for (const event of events) {
+      dispatchDomainEvent(event);
+    }
+
+    return { categories };
   }
 
   /**

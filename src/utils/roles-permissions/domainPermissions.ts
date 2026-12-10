@@ -126,6 +126,20 @@ const reportPermissions = ["report:read"] as const;
 const activityPermissions = ["activity:read"] as const;
 
 /**
+ * Event stream reads are granted to every workspace role, mirroring
+ * activity:read — the SSE channel is the live counterpart of the activity
+ * feed, so any member of the workspace can subscribe.
+ */
+const eventPermissions = ["event:read"] as const;
+
+/**
+ * Webhook subscription management is admin-granted only: subscriptions carry
+ * delivery secrets, so creating, changing, or removing them is not a plain
+ * member capability.
+ */
+const webhookPermissions = ["webhook:manage"] as const;
+
+/**
  * The domain catalog grouped by permission namespace, keyed so the group name
  * and the permission prefix always agree (tested in __tests__/permissions).
  */
@@ -140,6 +154,8 @@ const workspaceDomainPermissions = {
   labor: laborPermissions,
   report: reportPermissions,
   activity: activityPermissions,
+  event: eventPermissions,
+  webhook: webhookPermissions,
 } as const;
 
 type WorkspaceDomain = keyof typeof workspaceDomainPermissions;

@@ -24,10 +24,13 @@ user  (Better Auth identity, text id)
                │  (unique per organization_member + workspace; composite FKs pin
                │   both the workspace and the member to the same organization)
                │
-               └── workspaces  ── belongs to exactly one organization
-                      (the operational unit; all future domain data hangs off workspace_id)
+                └── workspaces  ── belongs to exactly one organization
+                       (the operational unit; all future domain data hangs off workspace_id)
 
 activity_logs  ── append-only audit feed, scoped to organization (+ optional workspace)
+domain_events  ── append-only machine notification log, always workspace-scoped
+webhook_subscriptions ── per-workspace outbound webhook targets (secrets encrypted at rest)
+webhook_deliveries    ── table-driven delivery queue, one row per (subscription, event)
 ```
 
 - **User** — a human. Created and authenticated by Better Auth; the app never inserts `user` rows
@@ -210,6 +213,86 @@ Indexes: `(organization_id, id desc)`, `(workspace_id, id desc)`,
 Rows are written via `ActivityLogger` (see [Audit](#audit) below), constructed with the same
 executor as the mutation so the audit row commits or rolls back with it.
 
+### `domain_events` — `domainEvents.ts`
+
+Append-only machine notification log — the `activity_logs` counterpart for events
+(Phase 0 § 5, [`docs/plan/00-foundations.md`](plan/00-foundations.md)). No `trackChanges`, no
+updates, ever. `seq` is the identity: the `id` every channel envelope carries and the reconnect
+cursor SSE clients use (`since=` / `Last-Event-ID`).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `seq` | `bigserial` PK | Ordering + identity; never reused |
+| `organization_id` | `uuid` not null → `organizations.id` | `ON DELETE CASCADE` |
+| `workspace_id` | `uuid` not null → `workspaces.id` | `ON DELETE CASCADE`; NOT NULL — every operational event is workspace-scoped, org-level changes stay audit-only |
+| `type` | `varchar(64)` not null | Dotted `domain.entity.action` mirroring the audit vocabulary; legal strings live in the typed registry `src/events/eventTypes.ts` |
+| `payload` | `jsonb` not null | Notification-only: the entity id keyed per entity (`{ categoryId }`) — no diffs, no rows; consumers refetch state through normal GET endpoints |
+| `actor_user_id` | `text` → `user.id` | Nullable (`ON DELETE SET NULL`) |
+| `occurred_at` | `timestamptz` not null default `now()` | |
+
+Indexes: `(workspace_id, seq)`, `(type, seq)`.
+
+Rows are written via `EventLogger` (`src/services/eventLoggerService.ts`), constructed with
+the same executor as the mutation; the committed row is dispatched on the in-process post-commit
+bus (`src/events/bus.ts`) only after the transaction commits, so a rollback removes the row and
+no consumer ever sees it. Bus consumers — the SSE registry fan-out and the webhook enqueue — are
+registered explicitly at startup (`src/events/channels.ts`), never as import side effects. The
+first producers are the catalog mutations (categories, tax classes); each mutation writes its
+audit row plus its event row on the same transaction.
+
+### `webhook_subscriptions` — `webhookSubscriptions.ts`
+
+Workspace-scoped outbound webhook registrations (Phase 9 § 1, pulled forward into Phase 0,
+[`docs/plan/09-platform-integrations.md`](plan/09-platform-integrations.md)).
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `workspace_id` | `uuid` not null → `workspaces.id` | `ON DELETE CASCADE` |
+| `url` | `text` not null | http(s) target the delivery worker POSTs envelopes to |
+| `secret_encrypted` | `text` not null | AES-256-GCM (`iv:authTag:ciphertext`, base64 segments) under `WEBHOOK_ENCRYPTION_KEY`; plaintext is returned exactly once on create, never stored or shown again |
+| `event_types` | `jsonb` not null default `'[]'` | Type filter validated against the registry; empty = all events |
+| `is_active` | `boolean` not null default `true` | Inactive subscriptions never enqueue |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Index: `(workspace_id)`. Served by `WebhooksService`
+(`src/services/webhooksService.ts`); mutations write `webhook_subscription` audit rows (the
+secret is never part of the diff) but emit no domain events — delivery machinery is config, not
+operational state. Subscription management routes require `webhook:manage` (workspace admin /
+org owner only).
+
+### `webhook_deliveries` — `webhookDeliveries.ts`
+
+Table-driven delivery queue — one row per (subscription, event), no external broker. Mutable by
+design: retries advance the attempt columns until the row is delivered or dead-lettered.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `subscription_id` | `uuid` not null → `webhook_subscriptions.id` | `ON DELETE CASCADE` |
+| `event_seq` | `bigint` not null → `domain_events.seq` | `ON DELETE CASCADE`; `(subscription_id, event_seq)` unique — enqueue is idempotent and redelivery never duplicates |
+| `status` | enum `webhook_delivery_status` | `pending` / `delivered` / `dead_letter`, default `pending` |
+| `attempts` | `integer` not null default `0` | Dead-letter after 5 |
+| `next_attempt_at` | `timestamptz` not null default `now()` | First attempt due immediately; failures schedule the backoff ladder (~1m / 5m / 30m / 2h) |
+| `last_attempt_at` / `delivered_at` | `timestamptz` | |
+| `last_response_code` | `integer` | Of the most recent attempt |
+| `last_error` | `text` | Transport error of the most recent failed attempt |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Indexes: `(status, next_attempt_at)` for the worker's due-batch scan,
+`(subscription_id, event_seq desc)` for the per-subscription listing.
+
+The post-commit bus enqueue (`src/events/webhookEnqueue.ts`) inserts one `pending` row per
+matching active subscription per committed event and triggers the worker
+(`src/events/webhookDeliveryWorker.ts`, ~5s poll) for low latency. Deliveries POST the envelope
+`{ id (seq), type, workspaceId, occurredAt, payload }` with
+`X-RM-Signature: t=<unix ts>,v1=<hmac-sha256>` computed over `timestamp.body` with the
+decrypted subscription secret. 2xx marks the row delivered; anything else (or a transport error)
+schedules the next backoff attempt, dead-lettering after 5. The manual
+`POST .../deliveries/{deliveryId}/redeliver` resets a row (pending, attempts 0, due now) —
+idempotent on the unique key. Attempt transitions are machine churn and stay unaudited.
+
+
 ### `catalog_categories` — `catalogCategories.ts`
 
 The first workspace-scoped operational table (Phase 1 catalog,
@@ -293,6 +376,12 @@ at `organizationWorkspace` level (`catalog:read`, `catalog:tax:create` / `:updat
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |
+| `organizations` → `domain_events` | 1:N | cascade |
+| `workspaces` → `domain_events` | 1:N | cascade |
+| `user` → `domain_events` (as actor) | 1:N | set null |
+| `workspaces` → `webhook_subscriptions` | 1:N | cascade |
+| `webhook_subscriptions` → `webhook_deliveries` | 1:N | cascade |
+| `domain_events` → `webhook_deliveries` | 1:N | cascade |
 
 Only the Better Auth tables declare Drizzle `relations()`. No domain schema exports relations, so
 `db.query.*` relational queries are unavailable — use explicit joins (this also keeps tenant
@@ -532,8 +621,8 @@ same executor/transaction as the mutation):
 Definitions live in `src/utils/activityDefinitions.ts`, built with `defineActivity<TEntity>()` —
 typed so the `diff` allowlist references real entity fields and a typo in `action` fails at compile
 time. Defined today: `organizationActivity`, `workspaceActivity`, `organizationInvitationActivity`,
-`organizationMemberActivity`, `workspaceMemberActivity`, and `catalogCategoryActivity` (diffs over
-their mutable fields).
+`organizationMemberActivity`, `workspaceMemberActivity`, `catalogCategoryActivity`,
+`taxClassActivity`, and `webhookSubscriptionActivity` (diffs over their mutable fields).
 
 Current writers: `OrganizationsService.updateOrganization` (`organization.updated`, also fired by
 the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`workspace.created` /
@@ -542,10 +631,31 @@ the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`works
 `OrganizationMembersService.updateOrganizationRole` / `removeOrganizationMember`
 (`organization_member.updated` / `organization_member.deleted`),
 `OrganizationInvitationsService.sendInvite` / `revokeInvite` / `acceptInvite`
-(`invitation.created` / `invitation.revoked` / `invitation.accepted` + `member.created`), and
+(`invitation.created` / `invitation.revoked` / `invitation.accepted` + `member.created`),
 `CatalogCategoriesService.createCategory` / `updateCategory` / `archiveCategory` /
 `reorderCategories` (`catalog_category.created` / `.updated` / `.archived`; reorder writes one
-`updated` row per moved category).
+`updated` row per moved category), `TaxClassesService` mutations, and `WebhooksService`
+subscription mutations (`webhook_subscription.created` / `.updated` / `.deleted`).
+
+## Audit vs events
+
+Audit and events are two different records written off the same mutation, on the same
+transaction, with no shared code path beyond the actor/tenant inputs:
+
+- **Audit (`activity_logs`)** is the human-readable record — rendered summary, field-level diff,
+  actor snapshot — always written, including for org-level tenancy changes. Read back through
+  `GET /workspace/activity`.
+- **Events (`domain_events`)** are the machine notification — notification-only payload (entity
+  id keyed per entity), workspace-scoped only, written for operational entities. Types mirror
+  the audit action vocabulary as dotted `domain.entity.action` strings declared in the typed
+  registry (`src/events/eventTypes.ts`). A committed event is dispatched on the in-process
+  post-commit bus (`src/events/bus.ts`); consumers (SSE fan-out → `GET /workspace/events`,
+  webhook enqueue → `webhook_deliveries`) are registered at startup and never fail the mutation.
+
+One mutation writes both when both apply: each catalog mutation writes its audit row plus its
+event row, then dispatches post-commit. Webhook subscription changes are config: audited, but
+they emit no events. Delivery attempt transitions are machine churn: neither audited nor
+evented.
 
 ## Constraints and invariants
 
@@ -559,7 +669,10 @@ Enforced by the database today:
 - Organization and workspace slugs are globally unique.
 - Deleting an organization/workspace/member cleans up dependents by cascade; user references in
   `added_by` / `created_by` / `actor_user_id` become `NULL`.
-- Activity rows are append-only (no unique constraints to violate, no updates).
+- Activity rows are append-only (no unique constraints to violate, no updates); the same holds
+  for `domain_events` (append-only, `seq` identity).
+- One webhook delivery per `(subscription_id, event_seq)` — enqueue and redelivery are
+  idempotent.
 - Category names are unique per workspace (`catalog_categories (workspace_id, name)`,
   case-sensitive); the same holds for tax class names (`tax_classes (workspace_id, name)`).
 - At most one default tax class per workspace

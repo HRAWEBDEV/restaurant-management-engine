@@ -36,9 +36,14 @@ const workspacePermissions = {
     ...workspaceDomainPermissions.labor,
     ...workspaceDomainPermissions.report,
     ...workspaceDomainPermissions.activity,
+    ...workspaceDomainPermissions.event,
+    ...workspaceDomainPermissions.webhook,
   ],
   // Read-only grants every workspace member holds; mutations stay admin-only.
-  member: [...workspaceDomainPermissions.activity],
+  member: [
+    ...workspaceDomainPermissions.activity,
+    ...workspaceDomainPermissions.event,
+  ],
 } as const;
 
 type WorkspaceRole = keyof typeof workspacePermissions;

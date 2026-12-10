@@ -7,6 +7,7 @@ import {
   createTestWorkspace,
 } from "../../db/__tests__/helpers/factories";
 import { activityLogs } from "../../db/schemas/activityLogs";
+import { domainEvents } from "../../db/schemas/domainEvents";
 import { taxClasses } from "../../db/schemas/taxClasses";
 import { ConflictError } from "../../utils/ConflictError";
 import { TaxClassesService } from "../taxClassesService";
@@ -441,5 +442,66 @@ describe("TaxClassesService.deleteTaxClass", () => {
     });
 
     expect(taxClass).toBeNull();
+  });
+});
+
+describe("TaxClassesService domain events", () => {
+  it("writes an event per state change, including the default promotion after a delete", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const first = await createTaxClass(workspace.id, owner.id, "VAT 8.25%");
+    const second = await createTaxClass(workspace.id, owner.id, "VAT 5%", 500);
+
+    await taxClassesService.updateTaxClass({
+      id: second.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+      isDefault: true,
+    });
+    await taxClassesService.deleteTaxClass({
+      id: second.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, workspace.id))
+      .orderBy(domainEvents.seq);
+
+    expect(events.map((event) => event.type)).toEqual([
+      "catalog.tax_class.created",
+      "catalog.tax_class.created",
+      "catalog.tax_class.updated",
+      "catalog.tax_class.deleted",
+      "catalog.tax_class.updated",
+    ]);
+    expect(events[2]?.payload).toEqual({ taxClassId: second.id });
+    // The promoted default gets its own event, mirroring its audit row.
+    expect(events[4]?.payload).toEqual({ taxClassId: first.id });
+    for (const event of events) {
+      expect(event.actorUserId).toBe(owner.id);
+      expect(Object.keys(event.payload)).toHaveLength(1);
+    }
+  });
+
+  it("writes no event for a no-change update", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const first = await createTaxClass(workspace.id, owner.id, "VAT 8.25%");
+
+    await taxClassesService.updateTaxClass({
+      id: first.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+      name: "VAT 8.25%",
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, workspace.id));
+    expect(events.map((event) => event.type)).toEqual([
+      "catalog.tax_class.created",
+    ]);
   });
 });
