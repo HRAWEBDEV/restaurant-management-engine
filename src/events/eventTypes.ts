@@ -41,12 +41,33 @@ const catalogItemVariantEventTypes = [
   "catalog.item_variant.deleted",
 ] as const;
 
+// Modifier groups: lifecycle plus the composition verbs — attached /
+// detached (item attachments) and nested / unnested (group nesting) are the
+// menu-shape changes subscribers refetch through.
+const catalogModifierGroupEventTypes = [
+  "catalog.modifier_group.created",
+  "catalog.modifier_group.updated",
+  "catalog.modifier_group.archived",
+  "catalog.modifier_group.attached",
+  "catalog.modifier_group.detached",
+  "catalog.modifier_group.nested",
+  "catalog.modifier_group.unnested",
+] as const;
+
+const catalogModifierEventTypes = [
+  "catalog.modifier.created",
+  "catalog.modifier.updated",
+  "catalog.modifier.archived",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
   ...catalogKitchenStationEventTypes,
   ...catalogMenuItemEventTypes,
   ...catalogItemVariantEventTypes,
+  ...catalogModifierGroupEventTypes,
+  ...catalogModifierEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -66,6 +87,8 @@ export {
   catalogKitchenStationEventTypes,
   catalogMenuItemEventTypes,
   catalogItemVariantEventTypes,
+  catalogModifierGroupEventTypes,
+  catalogModifierEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

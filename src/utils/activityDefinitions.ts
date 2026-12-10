@@ -3,6 +3,8 @@ import type { CatalogCategory } from "../db/schemas/catalogCategories";
 import type { KitchenStation } from "../db/schemas/kitchenStations";
 import type { MenuItem } from "../db/schemas/menuItems";
 import type { ItemVariant } from "../db/schemas/itemVariants";
+import type { ModifierGroup } from "../db/schemas/modifierGroups";
+import type { Modifier } from "../db/schemas/modifiers";
 import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
@@ -216,6 +218,53 @@ type ItemVariantActivityAction =
   (typeof itemVariantActivity)["actions"][number];
 
 /**
+ * Audit definition for modifier groups. Deletions are archives
+ * (`is_active = false`), hence the `archived` verb; the relation verbs
+ * record composition changes — `attached` / `detached` (item attachments)
+ * and `nested` / `unnested` (group nesting) — with the group as the entity
+ * and the other side named in the summary (caller-supplied, since it lives
+ * outside the group row).
+ */
+const modifierGroupActivity = defineActivity<ModifierGroup>()({
+  entityType: "modifier_group",
+  actions: [
+    "created",
+    "updated",
+    "archived",
+    "attached",
+    "detached",
+    "nested",
+    "unnested",
+  ],
+  diff: ["name", "minSelects", "maxSelects", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} modifier group${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type ModifierGroupActivityAction =
+  (typeof modifierGroupActivity)["actions"][number];
+
+/**
+ * Audit definition for modifiers — the options inside a group. Deletions
+ * are archives (`is_active = false`), matching the group they belong to.
+ */
+const modifierActivity = defineActivity<Modifier>()({
+  entityType: "modifier",
+  actions: ["created", "updated", "archived"],
+  diff: ["name", "priceDelta", "isActive"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} modifier${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type ModifierActivityAction = (typeof modifierActivity)["actions"][number];
+
+/**
  * Audit definition for webhook subscriptions. The summary names the target
  * host so a feed stays readable; the signing secret is never part of the
  * diff — its ciphertext changes on every rotation and carries no readable
@@ -254,6 +303,8 @@ export type {
   KitchenStationActivityAction,
   MenuItemActivityAction,
   ItemVariantActivityAction,
+  ModifierGroupActivityAction,
+  ModifierActivityAction,
   WebhookSubscriptionActivityAction,
 };
 export {
@@ -267,5 +318,7 @@ export {
   kitchenStationActivity,
   menuItemActivity,
   itemVariantActivity,
+  modifierGroupActivity,
+  modifierActivity,
   webhookSubscriptionActivity,
 };

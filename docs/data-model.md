@@ -250,8 +250,9 @@ bus (`src/events/bus.ts`) only after the transaction commits, so a rollback remo
 no consumer ever sees it. Bus consumers — the SSE registry fan-out and the webhook enqueue — are
 registered explicitly at startup (`src/events/channels.ts`), never as import side effects. The
 producers are the catalog mutations (categories, tax classes, kitchen stations, menu items —
-including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked` — and item
-variants); each mutation writes its audit row plus its event row on the same transaction.
+including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked` — item variants,
+and modifier groups / modifiers incl. the composition verbs `attached` / `detached` / `nested` /
+`unnested`); each mutation writes its audit row plus its event row on the same transaction.
 
 ### `webhook_subscriptions` — `webhookSubscriptions.ts`
 
@@ -481,6 +482,82 @@ Mounted at `/api/v1/workspace/catalog/items/{itemId}/variants...` (header-addres
 workspace), permission-checked at `organizationWorkspace` level (`catalog:read`;
 `catalog:item:create` / `:update` / `:delete` — variants manage their parent item's grants).
 
+### `modifier_groups` / `modifiers` / `item_modifier_groups` / `modifier_group_nesting`
+
+Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). The choice-set layer of the
+menu: a **modifier group** is a named, rule-constrained set of options ("Toppings: pick up to
+5"); its **modifiers** are the options, each a signed price delta; **item attachments** link
+groups to items in display order (one definition reusable across many items); **nesting**
+makes selecting a group's option reveal sub-choices (pick "Combo meal" → a nested "Drink
+choice" group).
+
+#### `modifier_groups` — `modifierGroups.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `workspace_id` | `uuid` not null → `workspaces.id` | `ON DELETE CASCADE` |
+| `name` | `varchar(100)` not null | Unique per workspace |
+| `min_selects` | `integer` not null default `0` | ≥ 0; `> 0` makes the group **required** (derived, never stored) |
+| `max_selects` | `integer` | Nullable = unlimited; `min ≤ max` is service-enforced (409) |
+| `is_active` | `boolean` not null default `true` | Archive flag — deletion is archive; attachments and nesting edges stay |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+#### `modifiers` — `modifiers.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `modifier_group_id` | `uuid` not null → `modifier_groups.id` | `ON DELETE CASCADE`; workspace scope rides on the group |
+| `name` | `varchar(100)` not null | Unique per group |
+| `price_delta` | `integer` not null | Signed minor units; negative deltas legal ("no onions" −50). The resolved price clamps to ≥ 0 at resolution time |
+| `position` | `integer` not null default `0` | Sort order within the group |
+| `is_active` | `boolean` not null default `true` | Archive flag — deletion is archive |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+#### `item_modifier_groups` — `itemModifierGroups.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `menu_item_id` | `uuid` not null → `menu_items.id` | `ON DELETE CASCADE` |
+| `modifier_group_id` | `uuid` not null → `modifier_groups.id` | `ON DELETE CASCADE`; attach validates item and group share the workspace |
+| `position` | `integer` not null default `0` | Sort order within the item |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Unique: `(menu_item_id, modifier_group_id)` — a pair is attached at most once.
+
+#### `modifier_group_nesting` — `modifierGroupNesting.ts`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `parent_group_id` | `uuid` not null → `modifier_groups.id` | `ON DELETE CASCADE` |
+| `child_group_id` | `uuid` not null → `modifier_groups.id` | `ON DELETE CASCADE`; attach validates both groups share the workspace |
+| `position` | `integer` not null default `0` | Sort order within the parent |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Unique: `(parent_group_id, child_group_id)`. Nesting guards live in the service (409s):
+a group cannot nest itself, cycles are rejected (DFS over the workspace's edges), and chains
+stay at or below **three groups** — the new edge's ancestor chain above the parent plus
+descendant chain below the child plus the two endpoints must fit the cap. Diamonds (one child
+under two parents) are legal; `is_required` is `min_selects > 0`, derived.
+
+Served by `ModifierGroupsService` (`src/services/modifierGroupsService.ts`) — group CRUD
+(archive on delete, idempotent), modifier CRUD (append position, archive on delete), and
+nesting (`getChildren`, `attachChildGroup`, `detachChildGroup`) — and
+`ItemModifierGroupsService` (`src/services/itemModifierGroupsService.ts`) — attachments
+(`getItemModifierGroups`, `attachModifierGroup`, `detachModifierGroup`). Every mutation
+writes its audit row and a notification-only event on the same transaction. Composition
+changes record against the **group** (`modifierGroupActivity` actions
+`attached`/`detached`/`nested`/`unnested`, summary naming the other side) with event payloads
+keyed by both ends (`{ modifierGroupId, itemId }` / `{ parentGroupId, childGroupId }`), so
+consumers refetch the affected item or group. Mounted at
+`/api/v1/workspace/catalog/modifier-groups...` and
+`/api/v1/workspace/catalog/items/{itemId}/modifier-groups...` (header-addressed workspace),
+permission-checked at `organizationWorkspace` level (`catalog:read`;
+`catalog:modifier:create` / `:update` / `:delete`).
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -498,6 +575,11 @@ workspace), permission-checked at `organizationWorkspace` level (`catalog:read`;
 | `workspaces` → `kitchen_stations` | 1:N | cascade |
 | `workspaces` → `menu_items` | 1:N | cascade |
 | `menu_items` → `item_variants` | 1:N | cascade |
+| `workspaces` → `modifier_groups` | 1:N | cascade |
+| `modifier_groups` → `modifiers` | 1:N | cascade |
+| `menu_items` → `item_modifier_groups` | 1:N | cascade |
+| `modifier_groups` → `item_modifier_groups` | 1:N | cascade |
+| `modifier_groups` → `modifier_group_nesting` (as parent or child) | 1:N | cascade |
 | `catalog_categories` → `menu_items` (as category) | 1:N | set null |
 | `tax_classes` → `menu_items` (as tax class) | 1:N | set null |
 | `kitchen_stations` → `menu_items` (as station) | 1:N | set null |
@@ -596,6 +678,18 @@ Enforcement status:
   `catalog:read` / `catalog:item:create` / `catalog:item:update` /
   `catalog:item:delete` at `organizationWorkspace` level — variants manage their
   parent item's grants — addressed only through the `x-workspace-id` header.
+- The workspace-scoped modifier group routes (`GET|POST /workspace/catalog/modifier-groups`,
+  `PATCH|DELETE /workspace/catalog/modifier-groups/{groupId}`,
+  `GET|POST /workspace/catalog/modifier-groups/{groupId}/modifiers`,
+  `PATCH|DELETE /workspace/catalog/modifier-groups/{groupId}/modifiers/{modifierId}`,
+  `GET|POST /workspace/catalog/modifier-groups/{groupId}/children`,
+  `DELETE /workspace/catalog/modifier-groups/{groupId}/children/{childGroupId}`) and
+  item attachment routes
+  (`GET|POST /workspace/catalog/items/{itemId}/modifier-groups`,
+  `DELETE /workspace/catalog/items/{itemId}/modifier-groups/{groupId}`) enforce
+  `catalog:read` / `catalog:modifier:create` / `catalog:modifier:update` /
+  `catalog:modifier:delete` at `organizationWorkspace` level, addressed only through
+  the `x-workspace-id` header.
 - `GET /workspace/activity` (the workspace activity feed, served by `ActivityLogsService`)
   enforces `activity:read` at `organizationWorkspace` level; every workspace role holds that
   grant, so any member of the workspace can read its audit context.
@@ -770,8 +864,9 @@ typed so the `diff` allowlist references real entity fields and a typo in `actio
 time. Defined today: `organizationActivity`, `workspaceActivity`, `organizationInvitationActivity`,
 `organizationMemberActivity`, `workspaceMemberActivity`, `catalogCategoryActivity`,
 `taxClassActivity`, `kitchenStationActivity`, `menuItemActivity` (actions include the 86 verbs
-`sold_out` / `restocked`), `itemVariantActivity`, and `webhookSubscriptionActivity`
-(diffs over their mutable fields).
+`sold_out` / `restocked`), `itemVariantActivity`, `modifierGroupActivity` (actions include the
+composition verbs `attached` / `detached` / `nested` / `unnested`), `modifierActivity`, and
+`webhookSubscriptionActivity` (diffs over their mutable fields).
 
 Current writers: `OrganizationsService.updateOrganization` (`organization.updated`, also fired by
 the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`workspace.created` /
@@ -785,9 +880,11 @@ the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`works
 `reorderCategories` (`catalog_category.created` / `.updated` / `.archived`; reorder writes one
 `updated` row per moved category), `TaxClassesService` mutations, `KitchenStationsService`
 mutations (`kitchen_station.created` / `.updated` / `.deleted`), `MenuItemsService` mutations
-(`menu_item.created` / `.updated` / `.archived` / `.sold_out` / `.restocked`), and
-`WebhooksService` subscription mutations (`webhook_subscription.created` / `.updated` /
-`.deleted`).
+(`menu_item.created` / `.updated` / `.archived` / `.sold_out` / `.restocked`),
+`ItemVariantsService` mutations (`item_variant.created` / `.updated` / `.deleted`),
+`ModifierGroupsService` and `ItemModifierGroupsService` mutations (`modifier_group.*`
+lifecycle and composition verbs, `modifier.*` lifecycle), and `WebhooksService`
+subscription mutations (`webhook_subscription.created` / `.updated` / `.deleted`).
 
 ## Audit vs events
 
@@ -838,6 +935,9 @@ Enforced by the service layer (on the mutation's transaction):
   role-change/self-removal, so through today's routes the caller is always a surviving owner;
   the service check is the authoritative guard for any future caller (e.g. a transfer-ownership
   endpoint).
+- **Modifier group rules:** merged `min_selects <= max_selects` on create/update, and the
+  nesting guards on `attachChildGroup` — no self-nesting, no cycles (DFS over the workspace's
+  edges), chains capped at three groups, one edge per pair (the DB unique is the backstop).
 
 Expected but **not** enforced:
 
@@ -866,13 +966,17 @@ explicit joins are the convention, not debt to pay down.
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
 2. **Operational data is only starting to land.** `catalog_categories`, `tax_classes`,
-   `kitchen_stations`, `menu_items`, and `item_variants` are the workspace-scoped domain
+   `kitchen_stations`, `menu_items`, `item_variants`, `modifier_groups`, `modifiers`,
+   `item_modifier_groups`, and `modifier_group_nesting` are the workspace-scoped domain
    tables served and mounted (`CatalogCategoriesService` at
    `/api/v1/workspace/catalog/categories...`, `TaxClassesService` at
    `/api/v1/workspace/catalog/tax-classes...`, `KitchenStationsService` at
    `/api/v1/workspace/catalog/stations...`, `MenuItemsService` at
    `/api/v1/workspace/catalog/items...`, `ItemVariantsService` at
-   `/api/v1/workspace/catalog/items/{itemId}/variants...`). The remaining Phase 1
-   catalog tables (modifier groups, availability windows, the composite menu
-   read) and later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
+   `/api/v1/workspace/catalog/items/{itemId}/variants...`,
+   `ModifierGroupsService` / `ItemModifierGroupsService` at
+   `/api/v1/workspace/catalog/modifier-groups...` and
+   `/api/v1/workspace/catalog/items/{itemId}/modifier-groups...`). The remaining Phase 1
+   catalog tables (availability windows) and the price resolution + composite menu
+   reads land next; later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
    FK as each phase lands (`docs/plan/`).
