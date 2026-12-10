@@ -142,7 +142,9 @@ To keep the phases executable, each doc in `docs/plan/` follows the same shape:
 5. **API surface** — endpoints, methods, permissions required, notable status codes.
 6. **Services** — service classes and their responsibilities (route/service split).
 7. **Audit & events** — `defineActivity` definitions and domain events emitted/consumed.
-8. **Testing plan** — what the colocated tests must cover.
+8. **Testing plan** — what the colocated tests must cover, including the scenario-suite extension:
+   this phase's routes are added as beats to `src/v1/api/__tests__/scenarios/` (extend the matching
+   journey or add a new `*.scenario.test.ts`) so the golden-path suite grows with the plan.
 9. **Definition of done** — checklist: schema generated/migrated, routes mounted (in the right
    middleware position), permissions enforced, audit rows written, tests passing, docs updated.
 

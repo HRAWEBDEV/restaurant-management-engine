@@ -88,3 +88,37 @@ rows mutations must produce. Prefer asserting the persisted state over re-derivi
 values. Do not duplicate coverage: when an orchestration service already exercises a dependency's
 path (e.g. `AccountsService` covers `createOrganization`), test the remaining paths of that
 dependency instead of repeating the same test.
+
+## 8. Scenario tests: persona journeys across the whole api
+
+`src/v1/api/__tests__/scenarios/` holds the journey suite: persona-driven end-to-end stories
+(onboarding, staffing, menu build, inventory ops, events & webhooks) driven through the real
+`apiV1Routes` with `app.request()`, one file per journey (`*.scenario.test.ts`) plus a shared
+`helpers.ts` for personas, uploads, polling, the local webhook receiver, and SSE stream reading.
+
+What they are for — the seams the per-route tests cannot see:
+
+- **Mount-zone order.** The router's middleware position is load-bearing; only a request walking
+  the real router catches a mis-ordered mount.
+- **The permission matrix across personas.** Owner → org admin → workspace admin → member
+  transitions, including the 403s on the way, only show up with multiple signed-in actors hitting
+  the same tenant.
+- **Cross-aggregate integration.** Session cookies across calls, real multipart uploads, the
+  composite reads (POS menu, stock projection), and post-commit events (SSE fan-out, signed
+  webhook delivery against a local receiver).
+
+Rules that keep them stable:
+
+- Assertions stay light: status codes plus a few key fields. Contract coverage belongs to the
+  colocated route tests; the scenario's job is the flow, not the payload.
+- Every journey mints its own tenant through the api (unique data, per §6) — no shared fixtures.
+- Branch/lifecycle routes (PO cancel, invitation revoke/decline, member removal, ingredient
+  archive, …) are woven in as short beats inside the journeys where they fit the story.
+- Journey 5 registers the channel subscribers (`registerChannelSubscribers()`) and always cleans
+  up in `finally` (`unregisterChannelSubscribers()`, `resetSseRegistry()`, `receiver.stop()`); it
+  quarantines foreign pending webhook rows before mutating so the global delivery-worker claim
+  stays deterministic (same pattern as the `webhookDeliveryWorker` tests).
+- Upload assets are tracked and removed in `afterEach`; every wait is a deadline-bounded poll.
+
+Each new phase **extends the scenario suite**: add this phase's routes as beats in the matching
+journey (or a new journey file) as part of the phase's testing plan — see `docs/plan.md`.

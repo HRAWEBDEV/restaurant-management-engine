@@ -93,6 +93,9 @@ src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes
                               organizations/users/workspaces/invitations routes, tenant
                               middlewares, workspace-scoped catalog + inventory + feed
                               mounts, 404/onError
+src/v1/api/__tests__/scenarios/ persona journey tests walking the whole api end to end
+                              (onboarding, staffing, menu, inventory, events & webhooks) —
+                              extend these with each new phase's routes (docs/testing.md §8)
 src/v1/api/routes/*.ts        route modules per domain (auth, organizations, users, workspaces,
                               invitations, catalog — categories, tax classes, kitchen
                               stations, menu items, item variants, modifier groups, item
