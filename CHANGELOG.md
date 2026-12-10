@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.2.0...restaurant-manager-api-v0.3.0) (2026-12-10)
+
+
+### Features
+
+* **activity:** add workspace activity feed endpoint ([d5369b1](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/d5369b174067d0ad7593bb1abcd6613ff87c163e))
+* **catalog:** add availability windows, price resolution, and the POS menu read ([d7feb89](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/d7feb89cffbd10fae4fc7e1b46e4411ac7ee6582))
+* **catalog:** add item variants with signed price deltas ([b1cf137](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/b1cf137e75e7319e06c1a3570b84d8f56f94d6d4))
+* **catalog:** add kitchen stations and menu items with the 86 switch ([38acafc](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/38acafcb7c1573d2b1b0c438d1be63a548e8dd4d))
+* **catalog:** add modifier groups with modifiers, attachments, and nesting ([fa211ed](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/fa211edfda636acd466d9778856d614147fdc199))
+* **events:** add domain events scaffold with SSE stream and webhook delivery ([74b240a](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/74b240a122c0bc00e9f17ebca3179613070b2631))
+* **foundations:** add owner invariant, workspace settings, and index pay-down ([8831875](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/8831875b77349b05b1ed37253e291115d548aa3e))
+* **foundations:** add tenant context helpers, domain permission catalog, and tenancy test factories ([fa2173a](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/fa2173a95af00d534b7dc1934a0bf6c076c3e08d))
+* **invitations:** add decline invitation endpoint ([b4a1bf8](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/b4a1bf81cfd378bb25c9fc60e5d3d9556ac24323))
+* **permissions:** add GET /permissions permission catalog endpoint ([3b2cee2](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/3b2cee2c24984fe06a25f2333c1eb19e16439c9e))
+* **users:** add organization-scoped direct user creation ([362817e](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/362817ed14b376bccd9f3c8d3d6c0d8b24cf93a5))
+* **workspaces:** add leave workspace endpoint ([3973039](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/39730391e442ba704f253950cfb7cbd8a5d1ed3b))
+* **workspaces:** add POST /workspaces/{id}/members route ([9a4d437](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/9a4d437a73a52891990180cff7f97e3ea033d97b))
+
+
+### Bug Fixes
+
+* **users:** show workspaceId in the Swagger request example ([b19007c](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/b19007c217064cb9179b9eaddd4c7cb4ee1c9164))
+* **workspaces:** list only workspaces the user can reach ([479abc6](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/479abc6c2f7b7d7e2102e82bbae3b1a56cbc6ae6))
+
 ## [0.2.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.1.0...restaurant-manager-api-v0.2.0) (2026-11-30)
 
 
