@@ -249,9 +249,9 @@ the same executor as the mutation; the committed row is dispatched on the in-pro
 bus (`src/events/bus.ts`) only after the transaction commits, so a rollback removes the row and
 no consumer ever sees it. Bus consumers — the SSE registry fan-out and the webhook enqueue — are
 registered explicitly at startup (`src/events/channels.ts`), never as import side effects. The
-producers are the catalog mutations (categories, tax classes, kitchen stations, and menu items —
-including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked`); each mutation
-writes its audit row plus its event row on the same transaction.
+producers are the catalog mutations (categories, tax classes, kitchen stations, menu items —
+including the 86 transitions `catalog.item.sold_out` / `catalog.item.restocked` — and item
+variants); each mutation writes its audit row plus its event row on the same transaction.
 
 ### `webhook_subscriptions` — `webhookSubscriptions.ts`
 
@@ -445,6 +445,42 @@ id is indistinguishable from a missing one and reported as not found). Mounted a
 `organizationWorkspace` level (`catalog:read`, `catalog:item:create` / `:update` / `:delete`;
 the image PUT and the sold-out toggle both need `catalog:item:update`).
 
+### `item_variants` — `itemVariants.ts`
+
+Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). A named size/prep variant of a
+menu item ("Large", "Spicy") with a signed price delta applied additively on top of the item's
+base price at resolution time. The workspace scope rides on the parent item — no `workspace_id`
+column; every query scopes through `menu_items.workspace_id`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` PK default random | |
+| `menu_item_id` | `uuid` not null → `menu_items.id` | `ON DELETE CASCADE` — deleting the item removes its variants |
+| `name` | `varchar(100)` not null | Unique per item |
+| `price_delta` | `integer` not null | Signed minor units; negative deltas are legal ("no ice" −$0.50). The resolved price is clamped to ≥ 0 at resolution time, never here |
+| `is_default` | `boolean` not null default `false` | The variant applied when an order names the item without a variant choice |
+| `position` | `integer` not null default `0` | Sort order within the item |
+| `created_at` / `updated_at` | `timestamptz` not null | `trackChanges` |
+
+Constraints: unique `(menu_item_id, name)`; partial unique
+`item_variants_item_default_unique` on `menu_item_id WHERE is_default = true` — at most one
+default per item at the database level. The service mirrors the tax class default machinery
+around it: the first variant of an item is always the default, `isDefault: true` promotes and
+demotes, unsetting the default on the current default raises `ConflictError`, and deleting the
+default promotes the oldest remaining variant (own audit row) — so an item that has variants
+never loses its default; an item with no variants simply has none.
+
+`insertItemVariantSchema` omits `menuItemId` (path-scoped), `position` (server-appended);
+`updateItemVariantSchema` picks `{ name, priceDelta, isDefault }`. Served by
+`ItemVariantsService` (`src/services/itemVariantsService.ts`): `getItemVariants` (position
+order; null when the item is not in the workspace), `createItemVariant`, `updateItemVariant`,
+`deleteItemVariant` (hard delete; variants carry no archive flag — future orders snapshot
+resolved prices, decided with Phase 4). Every mutation writes its `item_variant` audit row and
+a `catalog.item_variant.*` event (payload `{ itemId, variantId }`) on the same transaction.
+Mounted at `/api/v1/workspace/catalog/items/{itemId}/variants...` (header-addressed
+workspace), permission-checked at `organizationWorkspace` level (`catalog:read`;
+`catalog:item:create` / `:update` / `:delete` — variants manage their parent item's grants).
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -461,6 +497,7 @@ the image PUT and the sold-out toggle both need `catalog:item:update`).
 | `workspaces` → `tax_classes` | 1:N | cascade |
 | `workspaces` → `kitchen_stations` | 1:N | cascade |
 | `workspaces` → `menu_items` | 1:N | cascade |
+| `menu_items` → `item_variants` | 1:N | cascade |
 | `catalog_categories` → `menu_items` (as category) | 1:N | set null |
 | `tax_classes` → `menu_items` (as tax class) | 1:N | set null |
 | `kitchen_stations` → `menu_items` (as station) | 1:N | set null |
@@ -553,6 +590,12 @@ Enforcement status:
   `catalog:item:create` / `catalog:item:update` / `catalog:item:delete` at
   `organizationWorkspace` level (the image PUT and the sold-out toggle both check
   `catalog:item:update`), addressed only through the `x-workspace-id` header.
+- The workspace-scoped item variant routes
+  (`GET|POST /workspace/catalog/items/{itemId}/variants`,
+  `PATCH|DELETE /workspace/catalog/items/{itemId}/variants/{variantId}`) enforce
+  `catalog:read` / `catalog:item:create` / `catalog:item:update` /
+  `catalog:item:delete` at `organizationWorkspace` level — variants manage their
+  parent item's grants — addressed only through the `x-workspace-id` header.
 - `GET /workspace/activity` (the workspace activity feed, served by `ActivityLogsService`)
   enforces `activity:read` at `organizationWorkspace` level; every workspace role holds that
   grant, so any member of the workspace can read its audit context.
@@ -727,7 +770,8 @@ typed so the `diff` allowlist references real entity fields and a typo in `actio
 time. Defined today: `organizationActivity`, `workspaceActivity`, `organizationInvitationActivity`,
 `organizationMemberActivity`, `workspaceMemberActivity`, `catalogCategoryActivity`,
 `taxClassActivity`, `kitchenStationActivity`, `menuItemActivity` (actions include the 86 verbs
-`sold_out` / `restocked`), and `webhookSubscriptionActivity` (diffs over their mutable fields).
+`sold_out` / `restocked`), `itemVariantActivity`, and `webhookSubscriptionActivity`
+(diffs over their mutable fields).
 
 Current writers: `OrganizationsService.updateOrganization` (`organization.updated`, also fired by
 the logo route), `WorkspacesService.createWorkspace` / `updateWorkspace` (`workspace.created` /
@@ -822,11 +866,13 @@ explicit joins are the convention, not debt to pay down.
    `workspaceRoleMiddleware`, mounted after the second `use(...)` line per the plan's mount
    policy (`docs/plan/00-foundations.md`).
 2. **Operational data is only starting to land.** `catalog_categories`, `tax_classes`,
-   `kitchen_stations`, and `menu_items` are the workspace-scoped domain tables served and
-   mounted (`CatalogCategoriesService` at `/api/v1/workspace/catalog/categories...`,
-   `TaxClassesService` at `/api/v1/workspace/catalog/tax-classes...`,
-   `KitchenStationsService` at `/api/v1/workspace/catalog/stations...`,
-   `MenuItemsService` at `/api/v1/workspace/catalog/items...`). The remaining Phase 1
-   catalog tables (variants, modifier groups, availability windows, the composite menu
+   `kitchen_stations`, `menu_items`, and `item_variants` are the workspace-scoped domain
+   tables served and mounted (`CatalogCategoriesService` at
+   `/api/v1/workspace/catalog/categories...`, `TaxClassesService` at
+   `/api/v1/workspace/catalog/tax-classes...`, `KitchenStationsService` at
+   `/api/v1/workspace/catalog/stations...`, `MenuItemsService` at
+   `/api/v1/workspace/catalog/items...`, `ItemVariantsService` at
+   `/api/v1/workspace/catalog/items/{itemId}/variants...`). The remaining Phase 1
+   catalog tables (modifier groups, availability windows, the composite menu
    read) and later domains (floor, orders, kitchen, inventory) carry a `workspace_id`
    FK as each phase lands (`docs/plan/`).

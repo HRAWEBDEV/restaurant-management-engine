@@ -1,10 +1,12 @@
 # Phase 1 — Catalog (Menu & Items)
 
-Status: **in progress** (Phase 0 complete; categories, tax classes, kitchen stations, and
-menu items shipped — CRUD, per-workspace image upload, the 86 (sold-out) toggle with optional
-auto-expiry, and their audit rows + `catalog.item.*` / `catalog.station.*` events; variants,
-modifier groups, availability windows, and the composite POS menu read remain) ·
-Depends on: Phase 0 · Milestone: **M2 — menu managed**
+Status: **in progress** (Phase 0 complete; categories, tax classes, kitchen stations, menu
+items, and item variants shipped — item CRUD with image upload and the 86 (sold-out) toggle
+with optional auto-expiry, variants with signed price deltas and the one-default-per-item
+machinery, all audited with `catalog.item.*` / `catalog.station.*` /
+`catalog.item_variant.*` events; modifier groups, availability windows, `resolveItemPrice`,
+and the composite POS menu read remain) · Depends on: Phase 0 ·
+Milestone: **M2 — menu managed**
 
 ## Goal
 

@@ -2,6 +2,7 @@ import type { TaxClass } from "../db/schemas/taxClasses";
 import type { CatalogCategory } from "../db/schemas/catalogCategories";
 import type { KitchenStation } from "../db/schemas/kitchenStations";
 import type { MenuItem } from "../db/schemas/menuItems";
+import type { ItemVariant } from "../db/schemas/itemVariants";
 import type { WebhookSubscription } from "../db/schemas/webhookSubscriptions";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
@@ -195,6 +196,26 @@ const menuItemActivity = defineActivity<MenuItem>()({
 type MenuItemActivityAction = (typeof menuItemActivity)["actions"][number];
 
 /**
+ * Audit definition for item variants. Variants are hard-deleted (they carry
+ * no archive flag), so the verb is `deleted`; default-flag transitions
+ * (swapping which variant is default, reassigning after deleting the
+ * default) land as `updated` rows on the affected variants.
+ */
+const itemVariantActivity = defineActivity<ItemVariant>()({
+  entityType: "item_variant",
+  actions: ["created", "updated", "deleted"],
+  diff: ["name", "priceDelta", "isDefault"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} variant${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type ItemVariantActivityAction =
+  (typeof itemVariantActivity)["actions"][number];
+
+/**
  * Audit definition for webhook subscriptions. The summary names the target
  * host so a feed stays readable; the signing secret is never part of the
  * diff — its ciphertext changes on every rotation and carries no readable
@@ -232,6 +253,7 @@ export type {
   TaxClassActivityAction,
   KitchenStationActivityAction,
   MenuItemActivityAction,
+  ItemVariantActivityAction,
   WebhookSubscriptionActivityAction,
 };
 export {
@@ -244,5 +266,6 @@ export {
   taxClassActivity,
   kitchenStationActivity,
   menuItemActivity,
+  itemVariantActivity,
   webhookSubscriptionActivity,
 };

@@ -35,11 +35,18 @@ const catalogMenuItemEventTypes = [
   "catalog.item.restocked",
 ] as const;
 
+const catalogItemVariantEventTypes = [
+  "catalog.item_variant.created",
+  "catalog.item_variant.updated",
+  "catalog.item_variant.deleted",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
   ...catalogKitchenStationEventTypes,
   ...catalogMenuItemEventTypes,
+  ...catalogItemVariantEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -58,6 +65,7 @@ export {
   catalogTaxClassEventTypes,
   catalogKitchenStationEventTypes,
   catalogMenuItemEventTypes,
+  catalogItemVariantEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,
