@@ -168,7 +168,7 @@ There is no scheduler: a `pending` row past `expires_at` is expired lazily on re
 | `name` | `varchar(100)` not null | |
 | `slug` | `varchar(150)` not null unique | Globally unique; server-generated like organization slugs |
 | `description` | `text` | |
-| `currency` | `varchar(3)` not null default `'USD'` | ISO-4217 alphabetic code; input validated as 3 uppercase letters. Money stays integer minor units; orders/payments/EOD/reporting read this |
+| `currency` | `varchar(3)` not null default `'USD'` | ISO-4217 alphabetic code; input validated as 3 uppercase letters. Money stays integer minor units; orders/payments/EOD/reporting read this. Responses carry the derived `minorUnits` exponent next to it (`currencyMinorUnits` in `src/utils/currency.ts`) |
 | `timezone` | `varchar(64)` not null default `'UTC'` | IANA name; input validated by asking `Intl.DateTimeFormat` to accept it |
 | `business_day_boundary` | `varchar(5)` not null default `'00:00'` | Local time-of-day (`HH:MM`) a business day rolls over; reporting buckets timestamps by it |
 | `created_by` | `text` → `user.id` | `ON DELETE SET NULL`; not constrained to be a member |

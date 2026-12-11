@@ -18,6 +18,7 @@ import {
 import { selectWorkspaceSchema, workspaces } from "../db/schemas/workspaces";
 import { workspaceActivity } from "../utils/activityDefinitions";
 import { isUniqueViolation } from "../utils/dbErrors";
+import { withCurrencyMinorUnits } from "../utils/currency";
 import { InternalError } from "../utils/InternalError";
 import { ActivityLogger } from "./activityLoggerService";
 import { UsersService } from "./usersService";
@@ -25,6 +26,13 @@ import { UsersService } from "./usersService";
 const WORKSPACE_SLUG_MAX_LENGTH = 150;
 const WORKSPACE_SLUG_SUFFIX_LENGTH = 8;
 const WORKSPACE_SLUG_ATTEMPTS = 5;
+
+// Every workspace response carries the currency's minor-unit exponent next to
+// the currency code, so clients can render and scale amounts without their
+// own currency table.
+const workspaceWithMinorUnitsSchema = selectWorkspaceSchema.extend({
+  minorUnits: z.number().int().min(0).max(4),
+});
 
 /**
  * Builds the human-readable part of a workspace slug. The random suffix is
@@ -49,7 +57,7 @@ type GetWorkspacesProps = {
 };
 
 const workspaceWithRelationsSchema = z.object({
-  workspace: selectWorkspaceSchema,
+  workspace: workspaceWithMinorUnitsSchema,
   organization: selectOrganizationSchema,
   member: selectOrganizationMemberSchema,
 });
@@ -66,7 +74,7 @@ type GetWorkspaceByIdProps = {
 };
 
 const getWorkspaceByIdResponseSchema = z.object({
-  workspace: selectWorkspaceSchema.nullable(),
+  workspace: workspaceWithMinorUnitsSchema.nullable(),
 });
 
 type GetWorkspaceByIdResponse = z.infer<typeof getWorkspaceByIdResponseSchema>;
@@ -80,7 +88,7 @@ type GetWorkspaceByIdResponse = z.infer<typeof getWorkspaceByIdResponseSchema>;
  * exist or the caller is not a member of its organization.
  */
 const getWorkspaceWithMembershipResponseSchema = z.object({
-  workspace: selectWorkspaceSchema.nullable(),
+  workspace: workspaceWithMinorUnitsSchema.nullable(),
   organization: selectOrganizationSchema.nullable(),
   membership: selectOrganizationMemberSchema.nullable(),
   workspaceMembership: selectWorkspaceMemberSchema.nullable(),
@@ -103,7 +111,7 @@ type CreateWorkspaceProps = CreateWorkspaceInput & {
 };
 
 const createWorkspaceResponseSchema = z.object({
-  workspace: selectWorkspaceSchema.nullable(),
+  workspace: workspaceWithMinorUnitsSchema.nullable(),
 });
 
 type CreateWorkspaceResponse = z.infer<typeof createWorkspaceResponseSchema>;
@@ -156,7 +164,7 @@ type UpdateWorkspaceProps = UpdateWorkspaceInput & {
 };
 
 const updateWorkspaceResponseSchema = z.object({
-  workspace: selectWorkspaceSchema.nullable(),
+  workspace: workspaceWithMinorUnitsSchema.nullable(),
 });
 
 type UpdateWorkspaceResponse = z.infer<typeof updateWorkspaceResponseSchema>;
@@ -213,7 +221,13 @@ class WorkspacesService {
       )
       .orderBy(desc(workspaces.createdAt));
 
-    return { workspaces: result };
+    return {
+      workspaces: result.map((row) => ({
+        workspace: withCurrencyMinorUnits(row.workspace),
+        organization: row.organization,
+        member: row.member,
+      })),
+    };
   }
 
   /**
@@ -254,7 +268,9 @@ class WorkspacesService {
       .limit(1);
 
     return {
-      workspace: existing?.workspace ?? null,
+      workspace: existing?.workspace
+        ? withCurrencyMinorUnits(existing.workspace)
+        : null,
       organization: existing?.organization ?? null,
       membership: existing?.membership ?? null,
       workspaceMembership: existing?.workspaceMembership ?? null,
@@ -338,7 +354,7 @@ class WorkspacesService {
             after: workspace,
           });
 
-          return { workspace };
+          return { workspace: withCurrencyMinorUnits(workspace) };
         });
       } catch (error) {
         if (attempt < WORKSPACE_SLUG_ATTEMPTS - 1 && isUniqueViolation(error)) {
@@ -391,7 +407,7 @@ class WorkspacesService {
         props.businessDayBoundary !== existingWorkspace.businessDayBoundary);
 
     if (!nameChanged && !settingsChanged) {
-      return { workspace: existingWorkspace };
+      return { workspace: withCurrencyMinorUnits(existingWorkspace) };
     }
 
     // Snapshot label for the audit row; survives later user renames/deletes.
@@ -429,7 +445,7 @@ class WorkspacesService {
           after: workspace,
         });
 
-        return { workspace };
+        return { workspace: withCurrencyMinorUnits(workspace) };
       });
     }
 
@@ -469,7 +485,7 @@ class WorkspacesService {
             after: workspace,
           });
 
-          return { workspace };
+          return { workspace: withCurrencyMinorUnits(workspace) };
         });
       } catch (error) {
         if (attempt < WORKSPACE_SLUG_ATTEMPTS - 1 && isUniqueViolation(error)) {

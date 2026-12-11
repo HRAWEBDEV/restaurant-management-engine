@@ -28,6 +28,7 @@ import {
   selectModifierSchema,
 } from "../db/schemas/modifiers";
 import { workspaces } from "../db/schemas/workspaces";
+import { currencyMinorUnits } from "../utils/currency";
 import { resolveItemAvailability, toZonedNow } from "./catalog/itemAvailability";
 
 const posMenuModifierGroupSchema = z.object({
@@ -58,6 +59,9 @@ const posMenuCategorySchema = z.object({
 const getPosMenuResponseSchema = z.object({
   menu: z.object({
     currency: z.string(),
+    // Minor-unit exponent of the menu's currency: clients render and scale
+    // amounts with it (USD 2, IRR 0). Amounts themselves stay raw integers.
+    minorUnits: z.number().int().min(0).max(4),
     timezone: z.string(),
     generatedAt: z.string(),
     categories: z.array(posMenuCategorySchema),
@@ -145,6 +149,7 @@ class PosMenuService {
       return {
         menu: {
           currency: workspace.currency,
+          minorUnits: currencyMinorUnits(workspace.currency),
           timezone: workspace.timezone,
           generatedAt: now.toISOString(),
           categories: [],
@@ -241,6 +246,7 @@ class PosMenuService {
     return {
       menu: {
         currency: workspace.currency,
+        minorUnits: currencyMinorUnits(workspace.currency),
         timezone: workspace.timezone,
         generatedAt: now.toISOString(),
         categories: menuCategories,

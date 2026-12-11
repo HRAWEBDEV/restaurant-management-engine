@@ -31,6 +31,7 @@ describe("WorkspacesService.createWorkspace", () => {
     }
 
     expect(workspace.slug).toMatch(/^downtown-/);
+    expect(workspace.minorUnits).toBe(2);
 
     const memberships = await testDb
       .select()
@@ -235,6 +236,7 @@ describe("WorkspacesService.updateWorkspace", () => {
 
     expect(updated).toMatchObject({
       currency: "EUR",
+      minorUnits: 2,
       timezone: "America/New_York",
       businessDayBoundary: "04:00",
     });
@@ -257,6 +259,17 @@ describe("WorkspacesService.updateWorkspace", () => {
       currency: { from: "USD", to: "EUR" },
       timezone: { from: "UTC", to: "America/New_York" },
       businessDayBoundary: { from: "00:00", to: "04:00" },
+    });
+
+    // Zero-decimal currencies resolve through the same response shape.
+    const { workspace: rial } = await workspacesService.updateWorkspace({
+      id: workspace.id,
+      userId: owner.id,
+      currency: "IRR",
+    });
+    expect(rial).toMatchObject({
+      currency: "IRR",
+      minorUnits: 0,
     });
   });
 

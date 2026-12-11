@@ -275,6 +275,7 @@ describe("PosMenuService.getPosMenu", () => {
     const { menu } = result!;
 
     expect(menu.currency).toBe("USD");
+    expect(menu.minorUnits).toBe(2);
     expect(menu.timezone).toBe("UTC");
     expect(menu.generatedAt).toBe(fridayLunchUtc.toISOString());
 
@@ -365,6 +366,7 @@ describe("PosMenuService.getPosMenu", () => {
 
     expect(result?.menu.categories).toEqual([]);
     expect(result?.menu.currency).toBe("USD");
+    expect(result?.menu.minorUnits).toBe(2);
   });
 
   it("returns null for an unknown workspace and never leaks another workspace's rows", async () => {

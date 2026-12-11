@@ -28,7 +28,9 @@ type CreateAccountProps = {
 
 const createAccountResponseSchema = z.object({
   organization: selectOrganizationSchema,
-  workspace: selectWorkspaceSchema,
+  workspace: selectWorkspaceSchema.extend({
+    minorUnits: z.number().int().min(0).max(4),
+  }),
 });
 
 type CreateAccountResponse = z.infer<typeof createAccountResponseSchema>;
