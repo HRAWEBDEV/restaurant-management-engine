@@ -145,6 +145,29 @@ const floorReservationEventTypes = [
   "floor.reservation.deleted",
 ] as const;
 
+// Orders: lifecycle plus the line-item verbs (`removed` is the pre-fire
+// delete; void/comp are the reason-carrying corrections), `course.fired`
+// (the event kitchen tickets and inventory depletion consume),
+// `discount.applied`, and the check-management verbs.
+const orderEventTypes = [
+  "order.created",
+  "order.updated",
+  "order.placed",
+  "order.cancelled",
+  "order.completed",
+  "order.item.added",
+  "order.item.edited",
+  "order.item.removed",
+  "order.item.voided",
+  "order.item.comped",
+  "order.course.fired",
+  "order.discount.applied",
+  "order.check.created",
+  "order.check.split",
+  "order.check.merged",
+  "order.check.updated",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
@@ -164,6 +187,7 @@ const domainEventTypes = [
   ...floorSectionEventTypes,
   ...floorTableEventTypes,
   ...floorReservationEventTypes,
+  ...orderEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -196,6 +220,7 @@ export {
   floorSectionEventTypes,
   floorTableEventTypes,
   floorReservationEventTypes,
+  orderEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

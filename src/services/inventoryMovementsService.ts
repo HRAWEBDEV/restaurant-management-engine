@@ -107,7 +107,8 @@ type RecordMovementProps = {
   unitCost?: number | null;
   sourceType?: (typeof stockMovements.$inferSelect)["sourceType"];
   sourceId?: string | null;
-  actorUserId: string;
+  /** The acting user; null for system-driven flows (order depletion). */
+  actorUserId: string | null;
   reason?: string | null;
 };
 
@@ -208,7 +209,7 @@ class InventoryMovementsService {
           unitCost: props.unitCost ?? null,
           sourceType: props.sourceType ?? null,
           sourceId: props.sourceId ?? null,
-          actorUserId: props.actorUserId,
+          actorUserId: props.actorUserId ?? null,
           reason: props.reason ?? null,
         })
         .returning();

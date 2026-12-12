@@ -38,8 +38,15 @@ Built and wired today (see `docs/architecture.md`, `docs/data-model.md`, `docs/a
   seating, merge/split with grid hiding, and reservations (create/confirm/cancel/no-show/
   seat with capacity override) whose seat drives the table's `free → seated` edge on the
   same transaction.
+- **Phase 4 complete — the orders engine** (M5): the order lifecycle state machine with
+  per-workspace order numbers, server-side price resolution and frozen catalog snapshots,
+  coursing (fire / fire-with-next), checks (create/split/merge/transfer), permission-gated
+  voids/comps/discounts with reasons and approvers, optimistic concurrency (`version`),
+  idempotent mutations (`Idempotency-Key` claim/replay), the public guest status read, and
+  the depletion subscriber feeding Phase 2's stock ledger; placing a dine-in order drives
+  the table's `seated → ordered` edge on the same transaction.
 
-Phases 4-8 (orders, kitchen, payments, staff, reporting) are next;
+Phases 5-8 (kitchen, payments, staff, reporting) are next;
 Phase 9's subscription/delivery layer already shipped with the events scaffold.
 
 ## Target
@@ -77,7 +84,7 @@ payment capture and settlement, recipes & inventory, labor & tips, and derived r
 | 1 — Catalog (menu) | [01-catalog.md](plan/01-catalog.md) | Categories, items, variants, modifier groups, tax classes, availability, 86, images, stations | 0 |
 | 2 — Recipes & inventory | [02-inventory-recipes.md](plan/02-inventory-recipes.md) | Ingredients, UoM, recipes/BOM, suppliers, POs, stock ledger, counts, waste | 0, 1 |
 | 3 — Floor | [03-floor.md](plan/03-floor.md) | Sections, tables + states, layout, reservations, merge/split | 0 |
-| 4 — Orders engine | [04-orders.md](plan/04-orders.md) | Order lifecycle state machine, line items + modifiers, coursing, checks, discounts, voids/comps, idempotency, optimistic concurrency | 0, 1, 3 |
+| 4 — Orders engine | [04-orders.md](plan/04-orders.md) | Order lifecycle state machine, line items + modifiers, coursing, checks, discounts, voids/comps, idempotency, optimistic concurrency | 0, 1, 3 — **complete** |
 | 5 — Kitchen | [05-kitchen.md](plan/05-kitchen.md) | Auto-generated tickets, station routing, KDS flow (queue → bump → recall) | 1, 4 |
 | 6 — Payments | [06-payments.md](plan/06-payments.md) | Payment ledger, tenders, split/partial, tips, refunds, cash drawer, EOD close | 0, 4 |
 | 7 — Staff & labor | [07-staff-labor.md](plan/07-staff-labor.md) | Staff profiles + PIN clock-in, time clock, schedules, labor cost, tip pools | 0, 4, 6 |

@@ -4,10 +4,11 @@
 (catalog, floor, orders, kitchen, inventory, staff, payments, reporting). It is mid-build:
 auth, organization, user, workspace, member, and invitation routes; the full tenancy schema
 (organizations, workspaces, members, invitations, activity logs); services for those aggregates;
-a permissions scaffold; and Phases 1-3 of the operational domains — the catalog (M2), recipes &
-inventory (M3, depletion wired in Phase 4), and the floor (M4) — are complete. The remaining
-operational domain modules (orders, kitchen, payments, staff, reporting) are not built yet —
-their delivery plan is `docs/plan.md` with one doc per phase under `docs/plan/`.
+a permissions scaffold; and Phases 1-4 of the operational domains — the catalog (M2), recipes &
+inventory (M3, now consuming order-driven depletion), the floor (M4), and the orders engine
+(M5) — are complete. The remaining operational domain modules (kitchen, payments, staff,
+reporting) are not built yet — their delivery plan is `docs/plan.md` with one doc per phase
+under `docs/plan/`.
 
 Design/scope lives in the docs — load them only when the task needs them:
 
@@ -91,12 +92,12 @@ src/utils/roles-permissions/  per-role permission strings + checkLevelPermission
                               domainPermissions (pre-declared operational-domain vocabulary)
 src/utils/activityLoggerHelpers.ts  defineActivity / buildChanges / renderSummary audit helpers
 src/utils/activityDefinitions.ts    per-entity audit definitions (organizationActivity, workspaceActivity, ...)
-src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes, auth guard,
-                              organizations/users/workspaces/invitations routes, tenant
-                              middlewares, workspace-scoped catalog + inventory + floor +
-                              feed mounts, 404/onError
+src/v1/api/index.ts           /api/v1 router: health, /doc, /doc/ui, auth routes, public
+                              order status, auth guard, organizations/users/workspaces/
+                              invitations routes, tenant middlewares, workspace-scoped
+                              catalog + inventory + floor + orders + feed mounts, 404/onError
 src/v1/api/__tests__/scenarios/ persona journey tests walking the whole api end to end
-                              (onboarding, staffing, menu, inventory, floor, events &
+                              (onboarding, staffing, menu, inventory, floor, orders, events &
                               webhooks) — extend these with each new phase's routes
                               (docs/testing.md §8)
 src/v1/api/routes/*.ts        route modules per domain (auth, organizations, users, workspaces,
@@ -106,8 +107,9 @@ src/v1/api/routes/*.ts        route modules per domain (auth, organizations, use
                               ingredients, unit conversions, stock/waste/adjustments,
                               suppliers, purchase orders, recipes, modifier links, counts,
                               par levels — floor: sections, tables (state machine, merge/
-                              split, layout, grid), reservations — activity, events (SSE),
-                              webhooks wired)
+                              split, layout, grid), reservations — orders (lifecycle,
+                              line items, courses, checks, discounts, public status) —
+                              activity, events (SSE), webhooks wired)
 static/                       served at /static/* (serveStatic); uploaded assets, not committed
 src/v1/utils/apiErrorResponse.ts  errorResponseSchema + createErrorResponse
 auth-schema.ts                Better Auth tables + user Zod schemas (generated)
@@ -206,7 +208,8 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   per entity), with types declared in the typed registry `src/events/eventTypes.ts` mirroring
   the audit vocabulary (`domain.entity.action`), and dispatch the committed row on the
   post-commit bus (`src/events/bus.ts`) — never before commit. Channel consumers (SSE
-  fan-out, webhook enqueue -> delivery worker) are registered at startup via
+  fan-out, webhook enqueue -> delivery worker, and the inventory depletion subscriber
+  consuming `order.course.fired` / `order.placed`) are registered at startup via
   `src/events/channels.ts`; they are fire-and-forget and must never fail a mutation. The
   catalog mutations (categories, tax classes, kitchen stations, menu items incl. the 86
   `sold_out`/`restocked` transitions, item variants, modifier groups + modifiers incl.
@@ -216,8 +219,10 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   `stock_movements` insert emits `inventory.movement.recorded`), and the floor mutations
   (sections, tables incl. every state transition — `seated` and `state_changed` — and
   merge/split, reservations incl. the status transitions; the reservation seat drives
-  both `floor.table.seated` and `floor.reservation.seated`) are the current producers.
-  Unit conversions, par levels, and webhook subscription changes are audited but emit no
+  both `floor.table.seated` and `floor.reservation.seated`), and the orders mutations
+  (lifecycle incl. `order.placed`/`order.completed`, line items incl. void/comp, course
+  fires — `order.course.fired` drives the depletion subscriber — discounts, and check
+  ops) are the current producers. Unit conversions, par levels, and webhook subscription changes are audited but emit no
   events (config, not operational state).
 - Inventory: the `stock_movements` ledger is append-only and the single source of truth —
   on-hand stock is a projection (SQL sum of signed quantities), never a stored column;
@@ -262,7 +267,11 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
    (`floor:read` for the grid and all reads, `floor:section:*`, `floor:table:*` —
    state transitions, seating, and layout check `floor:table:update`, merge/split
    check `floor:table:merge`/`floor:table:split`, `floor:reservation:*` — the
-   reservation seat checks `floor:reservation:update`), activity
+   reservation seat checks `floor:reservation:update`), orders (`order:read`,
+   `order:create`, `order:edit` on place/items/courses/customer/notes,
+   `order:item:add`, `order:item:void`, `order:item:comp` (also granted at
+   organization level), `order:discount:apply`, `order:cancel`,
+   `order:check:create`/`order:check:update` on split/merge/transfer), activity
    (`activity:read`, every role), events (`event:read`, every role), and webhooks
    (`webhook:manage`, admin only) routes. The organization-scoped direct user creation route
    enforces `organization:user:create` the same way. No other route or
@@ -290,19 +299,24 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   ingredients, unit conversions, stock/waste/adjustments, suppliers, purchase orders with
   the send/receive/close/cancel lifecycle, versioned recipes, modifier depletion links,
   stock counts, par levels — floor — sections, tables with the state machine/merge/split/
-  layout/grid, reservations — activity feed, SSE events stream, webhooks). Phases 1-3
-  (catalog, recipes & inventory, floor) are complete; the remaining operational domain
-  modules (orders, kitchen, staff, payments, reporting) are not built yet — see
+  layout/grid, reservations — orders (Phase 4: the order lifecycle, line items with
+  frozen catalog snapshots, courses, checks, discounts, the pure totals engine in
+  `src/services/orders/`, idempotency keys, and the public guest status read) —
+  activity feed, SSE events stream, webhooks). Phases 1-4 (catalog, recipes &
+  inventory, floor, orders) are complete; the remaining operational domain
+  modules (kitchen, staff, payments, reporting) are not built yet — see
   `docs/plan.md`. `ActivityLogger` is called from the organizations, workspaces, members,
   invitations, catalog, tax class, kitchen station, menu item, item variant, modifier
   group, item modifier group, availability window, ingredients (incl. par levels),
   unit conversions, suppliers, purchase orders, recipes, modifier ingredient links, stock
-  counts, webhooks, and floor (sections, tables, reservations) services; `EventLogger`
-  from the catalog, inventory, and floor services (the current producers). Pure
-  resolution helpers live in `src/services/catalog/`
-  (`resolveItemPrice`, `resolveItemAvailability`) and the unit-math helpers in
-  `src/services/inventory/` (`resolveConversionFactor`, `convertQuantityToBase`);
-  `PosMenuService` serves the composite menu read.
+  counts, webhooks, floor (sections, tables, reservations), and orders (lifecycle,
+  line items, checks, discounts) services; `EventLogger` from the catalog, inventory,
+  floor, and orders services (the current producers). Pure resolution helpers live in
+  `src/services/catalog/` (`resolveItemPrice`, `resolveItemAvailability`), the
+  unit-math helpers in `src/services/inventory/`
+  (`resolveConversionFactor`, `convertQuantityToBase`), and the money engine in
+  `src/services/orders/computeTotals.ts` (`computeTotals` — the single place order and
+  check totals are computed); `PosMenuService` serves the composite menu read.
 - Domain tables lack `relations()` by convention (see `docs/data-model.md` § Known gaps); the
   former missing-index debt is paid down (org members by user, invitations by email+status and
   inviter, workspaces by organization, workspace members by workspace and organization).

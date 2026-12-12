@@ -18,6 +18,10 @@ import type { ParLevel } from "../db/schemas/parLevels";
 import type { Section } from "../db/schemas/sections";
 import type { Table } from "../db/schemas/tables";
 import type { Reservation } from "../db/schemas/reservations";
+import type { Order } from "../db/schemas/orders";
+import type { OrderLineItem } from "../db/schemas/orderLineItems";
+import type { Check } from "../db/schemas/checks";
+import type { OrderDiscount } from "../db/schemas/orderDiscounts";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
 import type { Organization } from "../db/schemas/organizations";
@@ -564,6 +568,83 @@ const reservationActivity = defineActivity<Reservation>()({
 type ReservationActivityAction =
   (typeof reservationActivity)["actions"][number];
 
+/**
+ * Audit definition for orders. The lifecycle verbs are the actions
+ * themselves (status and the settled total live in the diff, so the feed
+ * shows the money move with the verb); line-item churn is deliberately
+ * absent — the event stream carries it, and corrections record against the
+ * line item instead.
+ */
+const orderActivity = defineActivity<Order>()({
+  entityType: "order",
+  actions: ["created", "updated", "placed", "cancelled", "completed"],
+  diff: ["status", "total", "type", "tableId", "customerName", "customerPhone", "notes"],
+  summarize: ({ action, actor, before, after }) => {
+    const orderNumber = after?.orderNumber ?? before?.orderNumber;
+
+    return `${actor} ${action} order${orderNumber ? ` #${orderNumber}` : ""}`;
+  },
+});
+
+type OrderActivityAction = (typeof orderActivity)["actions"][number];
+
+/**
+ * Audit definition for order line items. Only the money-relevant
+ * corrections record here — voids and comps (with their reasons in the
+ * diff) and the pre-fire removal; adds/edits are event-stream material.
+ */
+const orderLineItemActivity = defineActivity<OrderLineItem>()({
+  entityType: "order_line_item",
+  actions: ["removed", "voided", "comped"],
+  diff: ["status", "quantity", "voidedReason", "compedReason"],
+  summarize: ({ action, actor, before, after }) => {
+    const itemName = after?.itemName ?? before?.itemName;
+
+    return `${actor} ${action} order line item${itemName ? ` "${itemName}"` : ""}`;
+  },
+});
+
+type OrderLineItemActivityAction =
+  (typeof orderLineItemActivity)["actions"][number];
+
+/**
+ * Audit definition for checks. `created` covers new checks (including
+ * splits), `updated` covers renames and the merge fold (the losing check
+ * voids), `voided` the abandoned-check path.
+ */
+const checkActivity = defineActivity<Check>()({
+  entityType: "check",
+  actions: ["created", "updated", "voided"],
+  diff: ["name", "status"],
+  summarize: ({ action, actor, before, after }) => {
+    const name = after?.name ?? before?.name;
+
+    return `${actor} ${action} check${name ? ` "${name}"` : ""}`;
+  },
+});
+
+type CheckActivityAction = (typeof checkActivity)["actions"][number];
+
+/**
+ * Audit definition for order discounts. The single legal verb is `created`
+ * — discounts are append-only pricing history (no update, no delete);
+ * approver and reason are in the summary/diff.
+ */
+const orderDiscountActivity = defineActivity<OrderDiscount>()({
+  entityType: "order_discount",
+  actions: ["created"],
+  diff: ["type", "value", "reason"],
+  summarize: ({ action, actor, before, after }) => {
+    const type = after?.type ?? before?.type;
+    const value = after?.value ?? before?.value;
+
+    return `${actor} ${action} ${type ?? ""} discount${value !== undefined ? ` (${value})` : ""}`;
+  },
+});
+
+type OrderDiscountActivityAction =
+  (typeof orderDiscountActivity)["actions"][number];
+
 export type {
   WorkspaceActivityAction,
   OrganizationActivityAction,
@@ -590,6 +671,10 @@ export type {
   SectionActivityAction,
   TableActivityAction,
   ReservationActivityAction,
+  OrderActivityAction,
+  OrderLineItemActivityAction,
+  CheckActivityAction,
+  OrderDiscountActivityAction,
 };
 export {
   workspaceActivity,
@@ -617,4 +702,8 @@ export {
   sectionActivity,
   tableActivity,
   reservationActivity,
+  orderActivity,
+  orderLineItemActivity,
+  checkActivity,
+  orderDiscountActivity,
 };

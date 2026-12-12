@@ -1,6 +1,7 @@
 import { subscribeToEventBus } from "./bus";
 import { fanoutDomainEvent } from "./sseRegistry";
 import { enqueueWebhookDeliveries } from "./webhookEnqueue";
+import { registerDepletionSubscriber } from "./depletionSubscriber";
 
 let teardown: (() => void) | null = null;
 
@@ -23,6 +24,11 @@ function registerChannelSubscribers() {
     subscribeToEventBus(fanoutDomainEvent),
     subscribeToEventBus((event) => enqueueWebhookDeliveries(event)),
   ];
+
+  // The depletion subscriber keeps its own idempotent registration
+  // (it filters event types internally and never unsubscribes — it is a
+  // permanent domain consumer, not a channel to tear down).
+  registerDepletionSubscriber();
 
   teardown = () => {
     for (const unsubscribe of unsubscribers) {

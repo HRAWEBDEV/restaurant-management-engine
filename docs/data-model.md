@@ -824,6 +824,113 @@ history). Audit `reservation` `created` / `updated` / `confirmed` / `seated` / `
 `no_show` / `deleted`; events `floor.reservation.created` / `.updated` / `.confirmed` /
 `.seated` / `.cancelled` / `.no_show` / `.deleted`.
 
+## Orders tables (`src/db/schemas/`) — Phase 4
+
+Phase 4 orders ([`docs/plan/04-orders.md`](plan/04-orders.md)) is the order lifecycle write
+path: drafts grow line items with frozen catalog snapshots, courses fire to the kitchen,
+checks split/merge, discounts apply with approver attribution, and every mutation is
+guarded by optimistic concurrency (`version`) and optionally idempotent
+(`Idempotency-Key` → `idempotency_keys`). Totals are **server-computed only** — integer
+minor units, per-line tax in banker's rounding on the pre-discount line amount, discounts
+capped at the scope's payable subtotal — through the pure
+`computeTotals` engine (`src/services/orders/computeTotals.ts`, the single place money
+math lives) and snapshotted by `recalculateOrderTotals` on the mutation's transaction.
+Service charge stays a 0 input until Phase 6 adds the workspace config column.
+
+### `orders` — `orders.ts`
+
+One guest visit as a sellable container: `workspace_id` (cascade), `order_number` int
+(per-workspace sequence, allocated server-side as max + 1 with unique
+`(workspace_id, order_number)` and retry — never client-sent), `type` (`order_type`:
+`dine_in | takeaway | delivery`), `status` (`order_status`:
+`draft | open | in_progress | completed | cancelled`, default `draft`), `version` int
+(optimistic concurrency token — every mutation increments, every mutating request
+carries the version it saw; mismatch is a 409), `table_id` (nullable FK → tables, set
+null; dine-in orders validate the table at place time and driving a `seated → ordered`
+table edge on the same transaction), `customer_name` / `customer_phone` (nullable,
+scope 43), `public_token` (nullable uuid, unique where not null — the credential of the
+public status read), `server_user_id` (user FK, set null — from the session, never the
+body), `notes`, and the totals snapshot `subtotal` / `tax_total` / `discount_total` /
+`service_total` / `total` (integer minor units, server-computed). Lifecycle
+`draft → open → in_progress → completed` with `cancel` reachable from draft/open/
+in_progress only while nothing fired; `completed` is service-guarded (every check paid
+or voided, nothing unfired) for Phase 6's payment events to drive. Audit `order`
+`created` / `updated` / `placed` / `cancelled` / `completed`; events `order.created` /
+`.updated` / `.placed` / `.cancelled` / `.completed`.
+
+### `order_line_items` — `orderLineItems.ts`
+
+The snapshot-carrying line: `order_id` (cascade), `menu_item_id` (FK → menu items,
+**restrict** — catalog edits archive, they never hard-delete under an order),
+snapshots `item_name` / `variant_name` / `unit_price` (the fully resolved per-unit
+price: base + variant delta + modifier deltas, clamped ≥ 0, integer minor units) /
+`tax_rate` (the item's tax class rate in basis points, workspace default when the item
+has none), `quantity` (> 0), `status` (`order_line_item_status`:
+`placed | fired | voided | comped`), `course_id` (nullable FK → courses, set null —
+null = fire with the next course), `seat_number`, `note`, and the correction columns
+`voided_reason` / `comped_reason` / `voided_by_user_id` / `comped_by_user_id`
+(reason-mandatory terminal flips — the row is never deleted; only pre-fire
+(`placed`) lines hard-delete). Snapshot rule: catalog edits never mutate placed orders.
+
+### `order_line_item_modifiers` — `orderLineItemModifiers.ts`
+
+The frozen modifier selections: `line_item_id` (cascade), `modifier_id` (FK →
+modifiers, **restrict** — archived modifiers stay referenceable by orders), snapshots
+`name` / `price_delta`. Their deltas are already folded into the line's `unit_price`;
+the rows exist for kitchen tickets (Phase 5) and modifier depletion (Phase 2 links).
+Unique `(line_item_id, modifier_id)`.
+
+### `courses` — `courses.ts`
+
+A firing round: `order_id` (cascade), `name`, `position` (unique per order, max + 1),
+`fired_at` (null = unfired). Firing stamps the course and its placed lines (plus the
+order's courseless placed lines — "fire with the next course"), flips an `open` order
+to `in_progress`, and emits `order.course.fired` — the event kitchen tickets (Phase 5)
+and the inventory depletion subscriber consume. Course creation is quiet (no event).
+
+### `checks` — `checks.ts`
+
+The money-facing half: `order_id` (cascade), `name` (unique per order; the default
+"Check 1" is created with the order), `status` (`check_status`:
+`open | paid | voided`; `paid` arrives with Phase 6, `voided` covers abandoned and
+merge-folded checks), and the same totals snapshot columns. An order completes only
+when every check is paid or voided.
+
+### `check_line_items` — `checkLineItems.ts`
+
+The assignment edge split/merge/transfer moves: `check_id` (cascade),
+`line_item_id` (FK → order line items, cascade, **unique** — one check per line),
+`added_at` (movement history). Every line starts on the default check.
+
+### `order_discounts` — `orderDiscounts.ts`
+
+Append-only price reductions: `order_id` (nullable FK → orders, cascade) /
+`check_id` (nullable FK → checks, cascade) — exactly one required, enforced by the
+`order_discounts_one_scope` check constraint — `type` (`order_discount_type`:
+`percent | amount`; percent values are basis points, ≤ 10000), `value` (int),
+`reason` (mandatory), `approved_by_user_id` (user FK, **restrict** — the approver is
+part of the history). Order-level discounts apply to the order snapshot only;
+check-level to their own check (distributing across checks is Phase 6 settlement
+territory). No update, no delete.
+
+### `idempotency_keys` — `idempotencyKeys.ts`
+
+The persistence behind the `Idempotency-Key` header: `workspace_id` (cascade), `key`
+(unique with workspace), `request_hash` (sha-256 of method + path + validated input),
+`response_status` / `response_body` (jsonb). The route helper claims the key before
+the mutation (insert-on-conflict-do-nothing), stores the response after commit, and
+replays stored responses verbatim; same key + different hash is a 409; a claim whose
+response is still missing is in-flight (409 after a bounded wait). Errors release the
+claim so a retry can re-execute.
+
+**Depletion** (Phase 2's one Phase-4 touchpoint): the subscriber
+(`src/events/depletionSubscriber.ts`, registered with the channel consumers) listens
+for `order.course.fired` and for `order.placed` of takeaway/delivery orders, resolves
+each line's current item-level (variantless) recipe, and writes one `depletion`
+movement per recipe line through `InventoryMovementsService.recordMovement` —
+idempotent via the per-line deterministic key stored as the movement's
+`source_id` with `source_type = "order"`.
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -881,6 +988,22 @@ history). Audit `reservation` `created` / `updated` / `confirmed` / `seated` / `
 | `workspaces` → `reservations` | 1:N | cascade |
 | `tables` → `reservations` (as assignment) | 1:N | set null |
 | `user` → `reservations` (as creator) | 1:N | set null |
+| `workspaces` → `orders` | 1:N | cascade |
+| `tables` → `orders` (as table) | 1:N | set null |
+| `user` → `orders` (as server) | 1:N | set null |
+| `orders` → `order_line_items` | 1:N | cascade |
+| `menu_items` → `order_line_items` | 1:N | **restrict** (catalog edits archive) |
+| `orders` → `courses` | 1:N | cascade |
+| `courses` → `order_line_items` (as course) | 1:N | set null |
+| `orders` → `checks` | 1:N | cascade |
+| `checks` → `check_line_items` | 1:N | cascade |
+| `order_line_items` → `check_line_items` | 1:1 (unique) | cascade |
+| `orders` → `order_line_item_modifiers` (via line) | 1:N | cascade |
+| `modifiers` → `order_line_item_modifiers` | 1:N | **restrict** (archived modifiers stay referenceable) |
+| `orders` → `order_discounts` (order-level) | 1:N | cascade |
+| `checks` → `order_discounts` (check-level) | 1:N | cascade |
+| `user` → `order_discounts` (as approver) | 1:N | **restrict** (approval history) |
+| `workspaces` → `idempotency_keys` | 1:N | cascade |
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |
@@ -912,12 +1035,15 @@ Permissions are namespaced strings (`resource:action` / `resource:sub:action`) d
 `src/utils/roles-permissions/`:
 
 - `organizationPermissions` — keyed by organization role, kept in sync with the `organization_roles`
-  enum. `owner` has the full grant list; `admin` grants `organization:user:create` only;
+  enum. `owner` has the full grant list (including the organization-level `order:item:comp`
+  approval grant); `admin` grants `organization:user:create` plus `order:item:comp`;
   `member` exists as a key with an empty list.
 - `workspacePermissions` — keyed by workspace role (`admin`, `member`). `admin` holds the
-  workspace-management strings plus the full pre-declared domain catalog; `member` currently
-  holds one read grant (`activity:read`, the workspace activity feed) and is tuned per phase
-  as domains land.
+  workspace-management strings plus the full pre-declared domain catalog; `member` holds
+  `activity:read` / `event:read` plus the order-taking surface (`order:read`, `order:create`,
+  `order:edit`, `order:item:add`, `order:check:create`, `order:check:update`) — money-impact
+  corrections (void, comp, discount) and cancellation stay admin-gated, tuned per phase as
+  domains land.
 - `checkLevelPermissions({ level, permission, organizationRole, workspaceRole })` checks at
   `organization`, `workspace`, or `organizationWorkspace` level (the last grants when **either**
   level grants it, since organization owners implicitly reach every workspace). It returns `false`

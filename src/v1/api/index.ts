@@ -27,6 +27,8 @@ import { modifierGroupsRoutes } from "./routes/modifierGroups";
 import { itemModifierGroupsRoutes } from "./routes/itemModifierGroups";
 import { availabilityRoutes } from "./routes/availability";
 import { menuRoutes } from "./routes/menu";
+import { ordersPublicRoutes } from "./routes/ordersPublic";
+import { ordersRoutes } from "./routes/orders";
 import { inventoryIngredientsRoutes } from "./routes/inventoryIngredients";
 import { inventoryUnitConversionsRoutes } from "./routes/inventoryUnitConversions";
 import { inventoryStockRoutes } from "./routes/inventoryStock";
@@ -99,6 +101,11 @@ apiV1Routes.get(
 
 apiV1Routes.route("/", authRoutes);
 
+// The guest-facing public order status read (Phase 4): mounted before the
+// auth guard on purpose — the order's uuid token is the credential, so no
+// session or tenant headers are needed.
+apiV1Routes.route("/", ordersPublicRoutes);
+
 // every route registered after this line requires a signed in user
 apiV1Routes.use(authMiddleware);
 
@@ -162,6 +169,14 @@ apiV1Routes.route("/", inventoryParLevelsRoutes);
 apiV1Routes.route("/", floorSectionsRoutes);
 apiV1Routes.route("/", floorTablesRoutes);
 apiV1Routes.route("/", floorReservationsRoutes);
+
+// workspace-scoped order routes (Phase 4 — orders engine): same mount
+// pattern; the workspace is addressed only by the x-workspace-id header
+// and requireLevelPermissions enforces the order grants. Every mutating
+// endpoint supports the Idempotency-Key header and optimistic-concurrency
+// version; the lifecycle emits order.* events (fired courses drive the
+// depletion subscriber and, in Phase 5, kitchen tickets).
+apiV1Routes.route("/", ordersRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read

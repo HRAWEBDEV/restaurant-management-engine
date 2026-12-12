@@ -26,8 +26,14 @@ const organizationPermissions = {
     "workspace:member:manage",
     "billing:read",
     "billing:manage",
+    "order:item:comp",
   ],
-  admin: ["organization:user:create"],
+  // Organization-level actors keep their implicit reach into workspaces:
+  // comp approval is the classic owner/manager decision (docs/plan/
+  // 04-orders.md — comps require an organization-level grant), so the
+  // order:item:comp string is also granted here for the
+  // organizationWorkspace-level check.
+  admin: ["organization:user:create", "order:item:comp"],
   member: [],
 } as const;
 

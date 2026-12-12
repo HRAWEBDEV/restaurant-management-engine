@@ -46,15 +46,11 @@ const getWorkspaceEventsQuerySchema = z.object({
 });
 
 const streamHeadersSchema = tenantHeadersSchema.extend({
-  "last-event-id": z
-    .string()
-    .regex(/^\d+$/)
-    .optional()
-    .openapi({
-      description:
-        "Automatic on EventSource reconnect — the id (seq) of the last received event; the since query param takes precedence.",
-      example: "42",
-    }),
+  "last-event-id": z.string().regex(/^\d+$/).optional().openapi({
+    description:
+      "Automatic on EventSource reconnect — the id (seq) of the last received event; the since query param takes precedence.",
+    example: "42",
+  }),
 });
 
 const getWorkspaceEventsRoute = createRoute({
@@ -110,7 +106,8 @@ eventsRoutes.openapi(getWorkspaceEventsRoute, (c) => {
   const { workspaceId } = requireWorkspaceContext(c);
   const { since } = c.req.valid("query");
   const lastEventId = c.req.valid("header")["last-event-id"];
-  const cursor = since ?? (lastEventId !== undefined ? Number(lastEventId) : undefined);
+  const cursor =
+    since ?? (lastEventId !== undefined ? Number(lastEventId) : undefined);
 
   return streamSSE(c, async (stream) => {
     // Marker so clients (and tests) can tell the stream is up; the id is the

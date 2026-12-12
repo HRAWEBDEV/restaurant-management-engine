@@ -39,10 +39,20 @@ const workspacePermissions = {
     ...workspaceDomainPermissions.event,
     ...workspaceDomainPermissions.webhook,
   ],
-  // Read-only grants every workspace member holds; mutations stay admin-only.
+  // The every-member grants: the audit/event context (any member of the
+  // workspace may read it) plus the order-taking surface a server at a POS
+  // terminal needs — reading the floor/order state, creating orders, adding
+  // items, and managing checks. Corrections with money impact (void, comp,
+  // discount) and cancellation stay admin-gated.
   member: [
     ...workspaceDomainPermissions.activity,
     ...workspaceDomainPermissions.event,
+    "order:read",
+    "order:create",
+    "order:edit",
+    "order:item:add",
+    "order:check:create",
+    "order:check:update",
   ],
 } as const;
 

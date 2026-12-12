@@ -1,6 +1,6 @@
 # Phase 4 — Orders Engine
 
-Status: **planned** · Depends on: Phases 0, 1, 3 · Milestone: **M5 — orders engine live**
+Status: **built** · Depends on: Phases 0, 1, 3 · Milestone: **M5 — orders engine live**
 
 ## Goal
 
@@ -131,10 +131,44 @@ table-state updates (Phase 3), reporting (Phase 8).
 
 ## Definition of done
 
-- [ ] Eight tables migrated; snapshots, version column, idempotency keys in place.
-- [ ] Full lifecycle operable end-to-end with events consumed by at least the depletion
-      subscriber and table-state updates.
-- [ ] Totals engine pure, unit-tested, integer minor units.
-- [ ] Void/comp/discount permission-gated with reasons + audit rows.
-- [ ] Tests green (`bun run test`), typecheck clean; docs updated (Orders → **Built** in
+- [x] Eight tables migrated; snapshots, version column, idempotency keys in place.
+- [x] Full lifecycle operable end-to-end with events consumed by at least the depletion
+      subscriber and table-state updates (place drives the table's `seated → ordered` edge).
+- [x] Totals engine pure, unit-tested, integer minor units (banker's rounding; discounts
+      capped at the scope's payable subtotal; service charge input stays 0 until Phase 6's
+      workspace config column).
+- [x] Void/comp/discount permission-gated with reasons + audit rows (comp also granted at
+      organization level to `owner`/`admin`; member holds the order-taking surface).
+- [x] Tests green (`bun run test`), typecheck clean; docs updated (Orders → **Built** in
       `product-scope.md`, new tables/endpoints in `data-model.md` / `api.md`).
+
+## As-built notes (deviations & decisions)
+
+- **`unit_price` is the fully resolved per-unit price** (base + variant delta + modifier
+  deltas, clamped ≥ 0) — one snapshot column instead of separate variant deltas; the
+  modifier rows on `order_line_item_modifiers` carry their deltas for kitchen/depletion,
+  not for pricing.
+- **Tax** is computed per payable line on its pre-discount amount, banker's-rounded from
+  the snapshot basis-point rate; discounts cap at the scope's payable subtotal (the
+  summed discounts never exceed it).
+- **Order-level discounts stay on the order snapshot** (not distributed across checks);
+  check snapshots carry their lines plus their own check-level discounts. Proportional
+  distribution is Phase 6 settlement territory.
+- **Service charge** is a `computeTotals` input pinned to 0 until Phase 6 adds the
+  workspace config column.
+- **Idempotency storage** runs at the route layer: claim-before-execute
+  (insert-on-conflict-do-nothing), store after commit, release on error. Slightly later
+  than "same transaction" but the unique `(workspace_id, key)` claim serializes
+  concurrent retries and keeps the services untouched by transport concerns.
+- **Modifier validation** accepts only modifiers whose group is *directly* attached to
+  the item (nested groups are a catalog-read concern for now); group min/max selection
+  rules are not re-enforced at order time.
+- **Order-number allocation** is max + 1 evaluated in the insert with a unique
+  `(workspace_id, order_number)` and a short retry loop — no counter table needed.
+- **Completion** has no route in this phase: `OrdersService.completeOrder` is the guard
+  Phase 6's payment events call.
+- **Depletion idempotency key** is derived from the line item (a line fires at most
+  once), stored as the movement's `source_id` with `source_type = "order"` — the event
+  seq is an integer and cannot live in the uuid `source_id` column.
+- **Order-level event for info edits**: `order.updated` was added to the registry
+  (customer/notes edits emit it alongside the audit row).

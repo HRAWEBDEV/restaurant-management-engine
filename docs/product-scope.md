@@ -24,9 +24,10 @@ The tenancy foundation is built; the operational domains below are scoped as sho
 | Permissions scaffold | **Built (partial enforcement)** | Catalogs + `checkLevelPermissions`/`requireLevelPermissions`; enforced on organization/workspace update routes, workspace member management, invitation routes, direct user creation, and every catalog + inventory route |
 | Events & webhooks | **Built (scaffold + channels)** | `domain_events` log + post-commit bus + typed registry; catalog and inventory mutations emit; SSE stream `GET /workspace/events`; workspace-scoped webhook subscriptions with signed delivery, backoff retries, dead-letter, and redelivery (scope 97–98; see `docs/data-model.md` / `docs/api.md`) |
 | Catalog | **Built** | Full menu management: categories, tax classes, kitchen stations, items (images, 86 sold-out with auto-expiry), variants with one default per item, modifier groups with selection rules + nesting, item attachments, availability windows with overnight wrap and seasonal scoping, pure price/availability resolution helpers, and the composite `GET /workspace/catalog/menu` POS read (see `docs/data-model.md` / `docs/api.md`) |
-| Inventory & Recipes | **Built (depletion wired in Phase 4)** | Ingredients with base units, explicit unit conversions, the append-only stock movement ledger with the on-hand projection and below-par report, waste/manual adjustments, suppliers, purchase orders with additive receives, versioned recipes with cost snapshots, modifier depletion links, and physical stock counts with variance adjustments (see `docs/data-model.md` / `docs/api.md`) |
+| Inventory & Recipes | **Built (depletion wired)** | Ingredients with base units, explicit unit conversions, the append-only stock movement ledger with the on-hand projection and below-par report, waste/manual adjustments, suppliers, purchase orders with additive receives, versioned recipes with cost snapshots, modifier depletion links, and physical stock counts with variance adjustments — the depletion subscriber consumes order fire/placement events into the ledger (see `docs/data-model.md` / `docs/api.md`) |
 | Floor | **Built** | Sections, tables with the live state machine (`free → seated → ordered → bill_requested → dirty → free`, plus the `seated → free` walk-out edge) and append-only state history, saved grid layout, walk-in seating, merge/split with grid hiding, and reservations (create/confirm/cancel/no-show/seat with capacity override) — the `ordered` / `bill_requested` edges arrive with Phases 4/6 (see `docs/data-model.md` / `docs/api.md`) |
-| Orders, Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
+| Orders | **Built** | The order lifecycle state machine (`draft → open → in_progress → completed`, cancel-while-unfired) with per-workspace order numbers, server-side price resolution and mandatory catalog snapshots, coursing with fire-with-next, checks (create/split/merge/transfer), permission-gated void/comp/discounts with reasons + approver, optimistic concurrency (`version`) and idempotent mutations (`Idempotency-Key`), the public guest status read, and the inventory depletion subscriber wired to Phase 2's ledger (see `docs/data-model.md` / `docs/api.md`) |
+| Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities
 
@@ -69,6 +70,15 @@ Phase 8 read over `table_state_history`.
 25. Track table turn time.
 
 ### Orders
+
+Built (Phase 4): draft creation with per-workspace order numbers, placement (dine-in
+drives the table's `seated → ordered` edge), line items with server-resolved prices and
+frozen snapshots, modifiers, notes, coursing with on-demand fire (and fire-with-next for
+courseless items), reason-coded voids/comps with permission gating, discounts
+(order/check level, capped, approver-attributed), checks split/merge/transfer, the
+lifecycle state machine with refused illegal transitions, optimistic concurrency, the
+`Idempotency-Key` replay, and the public status token read. Splitting by seat/amount is
+item/line-based today; per-seat roll-ups stay for later phases.
 
 26. Create draft orders.
 27. Place orders.
