@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.4.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.3.0...restaurant-manager-api-v0.4.0) (2026-12-12)
+
+
+### Features
+
+* **catalog:** expose the currency minor-unit exponent on money responses ([b46ff5b](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/b46ff5bbc3d76f1eb97740d0235776ba2ddb0acc))
+* **floor:** add sections, tables, and reservations with the table state machine ([a33b15a](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/a33b15aa2fb5cff02110c878b8ca6c3d622ccb48))
+* **inventory:** add recipes and stock tracking with the append-only movement ledger ([96938a3](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/96938a3cb5041665d0d3bb3c259fc284101b0ea4))
+* **orders:** add order lifecycle with line items, courses, checks, and discounts ([a715e92](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/a715e92e3d5d1536061fc6b29291f2fe4a13b557))
+
 ## [0.3.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.2.0...restaurant-manager-api-v0.3.0) (2026-12-10)
 
 
