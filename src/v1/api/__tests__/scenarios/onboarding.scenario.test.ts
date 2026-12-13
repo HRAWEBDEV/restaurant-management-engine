@@ -36,8 +36,25 @@ describe("scenario: onboarding a restaurant", () => {
 
     const doc = await app.request("/api/v1/doc");
     expect(doc.status).toBe(200);
-    const docBody = await jsonBody<{ paths: Record<string, unknown> }>(doc);
+    const docBody = await jsonBody<{
+      paths: Record<string, unknown>;
+      components: {
+        securitySchemes: Record<
+          string,
+          { type: string; in: string; name: string }
+        >;
+      };
+      security: Array<Record<string, unknown>>;
+    }>(doc);
     expect(Object.keys(docBody.paths)).toContain("/api/v1/permissions");
+    // The tenant headers are collectible in the Swagger UI Authorize dialog
+    // (apiKey-in-header schemes) and offered globally on every route.
+    expect(docBody.components.securitySchemes).toMatchObject({
+      organizationHeader: { type: "apiKey", in: "header", name: "x-organization-id" },
+      workspaceHeader: { type: "apiKey", in: "header", name: "x-workspace-id" },
+    });
+    expect(docBody.security).toContainEqual({ organizationHeader: [] });
+    expect(docBody.security).toContainEqual({ workspaceHeader: [] });
 
     // Sign up on the website: one call creates user + organization + default
     // workspace and sets the session cookies.

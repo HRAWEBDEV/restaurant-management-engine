@@ -83,7 +83,21 @@ apiV1Routes.openapi(checkHealth, (c) => {
     message: "version one is running",
   });
 });
-// doc
+// doc — the tenant headers are exposed as apiKey security schemes so the
+// Swagger UI Authorize dialog collects them once and attaches them to every
+// request (they are simply ignored by routes that do not read them).
+apiV1Routes.openAPIRegistry.registerComponent("securitySchemes", "organizationHeader", {
+  type: "apiKey",
+  in: "header",
+  name: "x-organization-id",
+  description: "Active organization id — resolved to the caller's membership row.",
+});
+apiV1Routes.openAPIRegistry.registerComponent("securitySchemes", "workspaceHeader", {
+  type: "apiKey",
+  in: "header",
+  name: "x-workspace-id",
+  description: "Active workspace id — resolved to the caller's workspace role.",
+});
 apiV1Routes.doc("/doc", {
   openapi: "3.0.0",
   info: {
@@ -91,6 +105,7 @@ apiV1Routes.doc("/doc", {
     version: "1.0.0",
     description: "Version 1 API",
   },
+  security: [{ organizationHeader: [] }, { workspaceHeader: [] }],
 });
 apiV1Routes.get(
   "/doc/ui",

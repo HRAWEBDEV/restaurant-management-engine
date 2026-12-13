@@ -138,6 +138,12 @@ additionally require the `x-workspace-id` header and receive the workspace role 
 has not run, so organization-level checks stay usable without it. The catalog category routes
 are the first such mount.
 
+The OpenAPI document exposes the two tenant headers as apiKey security schemes
+(`organizationHeader` → `x-organization-id`, `workspaceHeader` → `x-workspace-id`) and offers
+them globally (`security`), so the Swagger UI Authorize dialog at `/api/v1/doc/ui` collects
+both ids once and attaches the headers to every "Try it out" request — routes that do not read
+a header simply ignore it.
+
 ### Workspace-scoped (after both tenant middlewares)
 
 Both tenant headers are required — `organizationMemberMiddleware` resolves the organization
