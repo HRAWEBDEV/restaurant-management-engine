@@ -111,6 +111,7 @@ apiV1Routes.get(
   "/doc/ui",
   swaggerUI({
     url: "/api/v1/doc",
+    persistAuthorization: true,
   }),
 );
 
