@@ -11,6 +11,7 @@
     "test": "bun run test:setup && bun test --preload ./src/db/__tests__/helpers/envPreload.ts",
     "db:generate": "bunx --bun drizzle-kit generate",
     "db:migrate": "bunx --bun drizzle-kit migrate",
+    "db:seed:unit-conversions": "bun src/db/seed/seedUnitConversions.ts",
     "auth:generate": "bun x --bun auth@latest generate"
   },
   "devDependencies": {

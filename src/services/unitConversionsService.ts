@@ -6,6 +6,7 @@ import {
   unitConversions,
 } from "../db/schemas/unitConversions";
 import { workspaces } from "../db/schemas/workspaces";
+import { unitConversionSeedRows } from "../db/seed/unitConversions.data";
 import { unitConversionActivity } from "../utils/activityDefinitions";
 import { ConflictError } from "../utils/ConflictError";
 import { isUniqueViolation } from "../utils/dbErrors";
@@ -65,6 +66,29 @@ const deleteConversionResponseSchema = z.object({
 });
 
 type DeleteConversionResponse = z.infer<typeof deleteConversionResponseSchema>;
+
+const addSystemUnitConversionsPropsSchema = z.object({
+  workspaceId: z.uuid(),
+  userId: z.string().min(1),
+});
+
+type AddSystemUnitConversionsProps = z.infer<
+  typeof addSystemUnitConversionsPropsSchema
+>;
+
+const addSystemUnitConversionsSummarySchema = z.object({
+  added: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+});
+
+const addSystemUnitConversionsResponseSchema = z.object({
+  system: addSystemUnitConversionsSummarySchema.nullable(),
+});
+
+type AddSystemUnitConversionsResponse = z.infer<
+  typeof addSystemUnitConversionsResponseSchema
+>;
 
 /**
  * Data access service for unit conversions — the workspace's explicit unit
@@ -155,6 +179,68 @@ class UnitConversionsService {
 
       throw error;
     }
+  }
+
+  /**
+   * Bulk-adds the workspace's system unit conversions — the curated seed
+   * families (weight -> gram, volume -> ml, grouping counts -> each) from
+   * `src/db/seed/unitConversions.data.ts`. Idempotent: pairs already declared
+   * in the workspace are skipped and never rewritten, so a conversion
+   * someone has since customized keeps its factor. Each newly inserted row
+   * writes its own `unit_conversion.created` audit row on the same
+   * transaction; no domain events (config, not operational state).
+   *
+   * Returns null when the workspace does not exist.
+   */
+  async addSystemUnitConversions(
+    props: AddSystemUnitConversionsProps,
+  ): Promise<AddSystemUnitConversionsResponse> {
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { system: null };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+    const rows = unitConversionSeedRows.map((row) => ({
+      ...row,
+      workspaceId: props.workspaceId,
+    }));
+
+    const { added, skipped } = await this.db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(unitConversions)
+        .values(rows)
+        .onConflictDoNothing({
+          target: [
+            unitConversions.workspaceId,
+            unitConversions.fromUnit,
+            unitConversions.toUnit,
+          ],
+        })
+        .returning();
+
+      const logger = new ActivityLogger(tx);
+      for (const conversion of inserted) {
+        await logger.recordChange(unitConversionActivity, {
+          organizationId,
+          workspaceId: props.workspaceId,
+          actor: { userId: props.userId, label: actorLabel },
+          action: "created",
+          entityId: conversion.id,
+          after: conversion,
+        });
+      }
+
+      return {
+        added: inserted.length,
+        skipped: rows.length - inserted.length,
+      };
+    });
+
+    return { system: { added, skipped, total: rows.length } };
   }
 
   /**
@@ -257,6 +343,8 @@ export type {
   GetConversionsResponse,
   DeleteConversionProps,
   DeleteConversionResponse,
+  AddSystemUnitConversionsProps,
+  AddSystemUnitConversionsResponse,
 };
 export {
   createConversionSchema,
@@ -264,5 +352,8 @@ export {
   getConversionsFiltersSchema,
   getConversionsResponseSchema,
   deleteConversionResponseSchema,
+  addSystemUnitConversionsPropsSchema,
+  addSystemUnitConversionsSummarySchema,
+  addSystemUnitConversionsResponseSchema,
   UnitConversionsService,
 };

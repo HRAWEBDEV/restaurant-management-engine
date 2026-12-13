@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { StatusCodes } from "http-status-codes";
 import { db } from "../../../db/connect";
 import {
+  addSystemUnitConversionsResponseSchema,
   createConversionResponseSchema,
   createConversionSchema,
   deleteConversionResponseSchema,
@@ -149,6 +150,60 @@ const createConversionRoute = createRoute({
   },
 });
 
+const addSystemUnitConversionRoute = createRoute({
+  method: "post",
+  path: "/workspace/inventory/unit-conversions/system",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "inventory:ingredient:update",
+    }),
+  ],
+  tags: ["inventory"],
+  summary: "Add the system unit conversions to the active workspace",
+  description:
+    "Bulk-adds the curated system families — weight units into gram, volume units into ml, and grouping counts into each — matching the ingredient base units the ledger normalizes to. Idempotent: pairs already declared in the workspace are skipped and never rewritten, so re-running never disturbs a customized factor. Every newly inserted row writes its own unit_conversion.created audit row (no events — config). Requires inventory:ingredient:update.",
+  request: {
+    headers: tenantHeadersSchema,
+  },
+  responses: {
+    200: {
+      description:
+        "The system conversions are in place, with the insert/skip counts",
+      content: {
+        "application/json": {
+          schema: addSystemUnitConversionsResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant inventory:ingredient:update",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "The workspace disappeared between the tenant check and the insert",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 const deleteConversionRoute = createRoute({
   method: "delete",
   path: "/workspace/inventory/unit-conversions/{conversionId}",
@@ -241,6 +296,23 @@ inventoryUnitConversionsRoutes.openapi(createConversionRoute, async (c) => {
   }
 
   return c.json(result, StatusCodes.CREATED);
+});
+
+inventoryUnitConversionsRoutes.openapi(addSystemUnitConversionRoute, async (c) => {
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  const result = await new UnitConversionsService(db).addSystemUnitConversions({
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  if (!result.system) {
+    throw new NotFoundError("workspace not found");
+  }
+
+  return c.json(result, StatusCodes.OK);
 });
 
 inventoryUnitConversionsRoutes.openapi(deleteConversionRoute, async (c) => {
