@@ -40,10 +40,12 @@ const workspacePermissions = {
     ...workspaceDomainPermissions.webhook,
   ],
   // The every-member grants: the audit/event context (any member of the
-  // workspace may read it) plus the order-taking surface a server at a POS
+  // workspace may read it), the order-taking surface a server at a POS
   // terminal needs — reading the floor/order state, creating orders, adding
-  // items, and managing checks. Corrections with money impact (void, comp,
-  // discount) and cancellation stay admin-gated.
+  // items, and managing checks — and the KDS surface a line cook needs:
+  // reading the ticket queue and bumping/recalling items. Corrections with
+  // money impact (void, comp, discount), cancellation, rerouting, and
+  // station management stay admin-gated.
   member: [
     ...workspaceDomainPermissions.activity,
     ...workspaceDomainPermissions.event,
@@ -53,6 +55,9 @@ const workspacePermissions = {
     "order:item:add",
     "order:check:create",
     "order:check:update",
+    "kitchen:read",
+    "kitchen:ticket:bump",
+    "kitchen:ticket:recall",
   ],
 } as const;
 

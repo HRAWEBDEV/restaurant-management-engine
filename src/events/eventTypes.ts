@@ -168,6 +168,18 @@ const orderEventTypes = [
   "order.check.updated",
 ] as const;
 
+// Kitchen tickets are the projection of fired order events; `updated`
+// covers start/reroute/void-propagation, `ready` the all-items-bumped edge
+// a future floor integration consumes, and `served` / `recalled` the
+// terminal bump and its window-checked undo.
+const kitchenTicketEventTypes = [
+  "kitchen.ticket.created",
+  "kitchen.ticket.updated",
+  "kitchen.ticket.ready",
+  "kitchen.ticket.served",
+  "kitchen.ticket.recalled",
+] as const;
+
 const domainEventTypes = [
   ...catalogCategoryEventTypes,
   ...catalogTaxClassEventTypes,
@@ -188,6 +200,7 @@ const domainEventTypes = [
   ...floorTableEventTypes,
   ...floorReservationEventTypes,
   ...orderEventTypes,
+  ...kitchenTicketEventTypes,
 ] as const;
 
 type DomainEventType = (typeof domainEventTypes)[number];
@@ -221,6 +234,7 @@ export {
   floorTableEventTypes,
   floorReservationEventTypes,
   orderEventTypes,
+  kitchenTicketEventTypes,
   domainEventTypes,
   domainEventTypeSchema,
   isDomainEventType,

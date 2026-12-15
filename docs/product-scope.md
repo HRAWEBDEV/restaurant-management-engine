@@ -27,7 +27,8 @@ The tenancy foundation is built; the operational domains below are scoped as sho
 | Inventory & Recipes | **Built (depletion wired)** | Ingredients with base units, explicit unit conversions, the append-only stock movement ledger with the on-hand projection and below-par report, waste/manual adjustments, suppliers, purchase orders with additive receives, versioned recipes with cost snapshots, modifier depletion links, and physical stock counts with variance adjustments — the depletion subscriber consumes order fire/placement events into the ledger (see `docs/data-model.md` / `docs/api.md`) |
 | Floor | **Built** | Sections, tables with the live state machine (`free → seated → ordered → bill_requested → dirty → free`, plus the `seated → free` walk-out edge) and append-only state history, saved grid layout, walk-in seating, merge/split with grid hiding, and reservations (create/confirm/cancel/no-show/seat with capacity override) — the `ordered` / `bill_requested` edges arrive with Phases 4/6 (see `docs/data-model.md` / `docs/api.md`) |
 | Orders | **Built** | The order lifecycle state machine (`draft → open → in_progress → completed`, cancel-while-unfired) with per-workspace order numbers, server-side price resolution and mandatory catalog snapshots, coursing with fire-with-next, checks (create/split/merge/transfer), permission-gated void/comp/discounts with reasons + approver, optimistic concurrency (`version`) and idempotent mutations (`Idempotency-Key`), the public guest status read, and the inventory depletion subscriber wired to Phase 2's ledger (see `docs/data-model.md` / `docs/api.md`) |
-| Kitchen, Staff, Payments, Reporting | **Planned** | See capabilities below |
+| Kitchen | **Built** | Event-driven kitchen tickets: a subscriber turns fired courses into one ticket per routed station (replay-safe by construction via the event-seq dedupe key), line voids propagate onto ticket items, and the KDS flow — queue with elapsed times, start, item bump, ticket bump (ready → served), window-checked recall, and re-route — operates over an append-only `ticket_item_transitions` timing ledger (see `docs/data-model.md` / `docs/api.md`) |
+| Staff, Payments, Reporting | **Planned** | See capabilities below |
 
 ## Capabilities
 
@@ -101,6 +102,17 @@ item/line-based today; per-seat roll-ups stay for later phases.
 44. Generate public order tokens.
 
 ### Kitchen
+
+Built (Phase 5): fired courses project into one routed ticket per station with
+`(workspace_id, source_event_id, station_id)` as the replay-safe dedupe key;
+line voids propagate (never-started items removed, started ones flip to
+`voided`); items without a station route to the default station (first by
+position, or the auto-created "Expo" catch-all on first use). The KDS flow —
+queue/expedite read with per-item elapsed times, start, item start/bump,
+ticket bump (ready → served), recall within a 30-minute window, and re-route —
+runs over `kitchen_tickets` / `kitchen_ticket_items` with an append-only
+`ticket_item_transitions` timing ledger. Reprinting (a print channel) and
+course sequencing display stay for later phases.
 
 45. Generate kitchen tickets from order events.
 46. Route tickets to stations.

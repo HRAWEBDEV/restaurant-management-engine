@@ -377,7 +377,10 @@ at `organizationWorkspace` level (`catalog:read`, `catalog:tax:create` / `:updat
 ### `kitchen_stations` — `kitchenStations.ts`
 
 Phase 1 catalog ([`docs/plan/01-catalog.md`](plan/01-catalog.md)). A named prep station menu
-items can be routed to; routing rules extend this in Phase 5 (kitchen).
+items can be routed to; Phase 5 (kitchen) turns the position order into the routing
+config — the station first by position is the **default station** un-routed items route
+to (or the auto-created "Expo" catch-all on a workspace's first un-routed item) — and
+`PATCH .../stations/{id}` now accepts `position`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -931,6 +934,47 @@ movement per recipe line through `InventoryMovementsService.recordMovement` —
 idempotent via the per-line deterministic key stored as the movement's
 `source_id` with `source_type = "order"`.
 
+## Kitchen tables (`src/db/schemas/`) — Phase 5
+
+The kitchen is a **projection + reaction** domain: it owns no pricing and never mutates
+orders — a subscriber (`src/events/subscribers/kitchen.ts`, registered with the channel
+consumers) consumes `order.course.fired` and `order.item.voided` and maintains these
+tables; tickets are never created by a route.
+
+### `kitchen_tickets` — `kitchenTickets.ts`
+
+The KDS chit: one fired course for one station. `workspace_id` (cascade), `order_id`
+(cascade), `course_id` (nullable FK → courses, cascade), `table_id` (nullable, set null —
+the denormalized "T12" the screen renders), `station_id` (nullable, set null — the
+station the ticket was routed to), `state` (`kitchen_ticket_state`:
+`queued | preparing | ready | served | recalled`, default `queued`), and
+`source_event_id` (bigint — the committing `order.course.fired` event's `seq`).
+**Unique `(workspace_id, source_event_id, station_id)`** — the dedupe key: a replayed
+event insert-collides instead of duplicating, so event replays are safe by construction.
+Indexed by `(workspace_id, state, created_at)` (the queue read) and
+`(workspace_id, order_id)`. Ticket state transitions: `queued → preparing → ready →
+served`, `served → recalled` within a 30-minute window, `recalled → preparing` to
+restart.
+
+### `kitchen_ticket_items` — `kitchenTicketItems.ts`
+
+The per-item work units: `ticket_id` (cascade), `line_item_id` (FK → order line items,
+cascade, **unique** — a fired line cooks once, on exactly one ticket; the uniqueness is
+also the generation guard that keeps courseless "fire-with-next" lines from doubling
+onto a later course's tickets), `station_id` (nullable, set null — the item's routing),
+`state` (`kitchen_ticket_item_state`: `queued | preparing | ready | voided`, default
+`queued`), and the prep timers `started_at` / `bumped_at`. Void propagation removes a
+never-started (queued) item outright and flips a started one to `voided`; a ticket with
+no live items left is deleted with its history.
+
+### `ticket_item_transitions` — `ticketItemTransitions.ts`
+
+Append-only, no `updated_at`: `ticket_item_id` (cascade), `from_state` (null for the
+creation row), `to_state`, `reason` (reroutes name the destination; recalls say
+"recalled"), `actor_user_id` (set null). The timing ledger Phase 8's prep-speed report
+subtracts over (`queued → preparing` / `preparing → ready` pairs are the ticket time).
+Indexed by `(ticket_item_id, created_at)`.
+
 ## Relationship summary
 
 | Relationship | Cardinality | Delete behavior |
@@ -1004,6 +1048,15 @@ idempotent via the per-line deterministic key stored as the movement's
 | `checks` → `order_discounts` (check-level) | 1:N | cascade |
 | `user` → `order_discounts` (as approver) | 1:N | **restrict** (approval history) |
 | `workspaces` → `idempotency_keys` | 1:N | cascade |
+| `orders` → `kitchen_tickets` | 1:N | cascade |
+| `courses` → `kitchen_tickets` (as course) | 1:N | cascade |
+| `tables` → `kitchen_tickets` (as chit label) | 1:N | set null |
+| `kitchen_stations` → `kitchen_tickets` (as routing) | 1:N | set null |
+| `kitchen_tickets` → `kitchen_ticket_items` | 1:N | cascade |
+| `order_line_items` → `kitchen_ticket_items` | 1:1 (unique) | cascade |
+| `kitchen_stations` → `kitchen_ticket_items` (as routing) | 1:N | set null |
+| `kitchen_ticket_items` → `ticket_item_transitions` | 1:N | cascade |
+| `user` → `ticket_item_transitions` (as actor) | 1:N | set null |
 | `organizations` → `activity_logs` | 1:N | cascade |
 | `workspaces` → `activity_logs` | 1:N | set null |
 | `user` → `activity_logs` (as actor) | 1:N | set null |

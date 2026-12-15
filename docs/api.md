@@ -167,7 +167,7 @@ workspace `admin`) and workspace `admin`s pass; workspace `member`s get 403 unti
 | DELETE | `/workspace/catalog/tax-classes/{taxClassId}` | Hard-delete the class (no archive flag) → 200 `{ taxClass }`; deleting the default promotes the oldest remaining class on the same transaction with its own `tax_class.updated` audit row; writes a `tax_class.deleted` audit row. Permission `catalog:tax:delete`; 404 when the class is not in this workspace. |
 | GET | `/workspace/catalog/stations` | The active workspace's kitchen stations, position order. Permission `catalog:read`. |
 | POST | `/workspace/catalog/stations` | Create a named prep station (`{ name }`) → 201 `{ station }`, appended at max position + 1; writes a `kitchen_station.created` audit row and a `catalog.station.created` event. Permission `catalog:station:create`; 409 when the name is already used in the workspace. |
-| PATCH | `/workspace/catalog/stations/{stationId}` | Rename the station → 200 `{ station }`; no-change returns the current row without an audit row, otherwise writes a `kitchen_station.updated` audit row with the field diff. Permission `catalog:station:update`; 404 when the station is not in this workspace; 409 on a used name. |
+| PATCH | `/workspace/catalog/stations/{stationId}` | Rename the station or set its `position` (Phase 5: the routing config — first by position is the default station) → 200 `{ station }`; no-change returns the current row without an audit row, otherwise writes a `kitchen_station.updated` audit row with the field diff. Permission `catalog:station:update`; 404 when the station is not in this workspace; 409 on a used name. |
 | DELETE | `/workspace/catalog/stations/{stationId}` | Hard-delete the station → 200 `{ station }`; items routed to it lose their routing (set-null FK); writes a `kitchen_station.deleted` audit row. Permission `catalog:station:delete`; 404 when the station is not in this workspace. |
 | GET | `/workspace/catalog/items` | The active workspace's menu items, position order (oldest created breaks ties), optionally narrowed by `?categoryId=`, `?active=true\|false`, and `?q=` (case-insensitive name search); `?limit=`/`?offset=` paginate (default 50, max 100) and `total` is the unpaginated match count. Permission `catalog:read`. |
 | POST | `/workspace/catalog/items` | Create a sellable item (`{ name, basePrice, description?, categoryId?, taxClassId?, stationId? }`, `basePrice` integer minor units, e.g. 1250 = $12.50) → 201 `{ item }`, appended within the category bucket; writes a `menu_item.created` audit row and a `catalog.item.created` event. Permission `catalog:item:create`; 400 on a negative or non-integer price; 404 when a referenced category/tax class/station is not in this workspace. |
@@ -291,6 +291,31 @@ level to `owner`/`admin`).
 | POST | `/workspace/orders/{orderId}/items/{lineItemId}/transfer` | Transfer a payable line to another order of the workspace (`{ version, targetOrderId }`) → 200 `{ order, targetOrder }`; the line's course assignment drops and its check assignment moves to the target's first open check; both orders recompute totals and bump versions. Emits `order.item.edited`. Permission `order:check:update`. |
 | POST | `/workspace/orders/{orderId}/customer` | Attach customer contact (`{ version, customerName?, customerPhone? }`) → 200 `{ order }`; no-change returns the current row. Audit row only (no event). Permission `order:edit`. |
 | POST | `/workspace/orders/{orderId}/notes` | Attach notes (`{ version, notes }`) → 200 `{ order }`. Audit row only (no event). Permission `order:edit`. |
+
+### Kitchen (`/workspace/kitchen/*`) — Phase 5
+
+The KDS surface. Tickets are never created by a route: the kitchen subscriber
+(`src/events/subscribers/kitchen.ts`) projects committed `order.course.fired` events
+into one ticket per routed station (deduped by `(workspace_id, source_event_id,
+station_id)` over the event `seq`) and mirrors `order.item.voided` onto ticket items
+(queued items removed, started ones flip to `voided`; an emptied ticket is deleted).
+Ticket items carry the frozen order-line snapshot (`itemName`, `variantName`,
+`quantity`, `seatNumber`, `note`) and elapsed-time math for expediting. Ticket bumps
+write `kitchen_ticket_*` audit rows and `kitchen.ticket.*` events; every item change
+appends a `ticket_item_transitions` row (the timing ledger Phase 8 reports over).
+Permissions at `organizationWorkspace` level; workspace `member` holds the KDS surface
+(`kitchen:read`, `kitchen:ticket:bump`, `kitchen:ticket:recall`) while re-routing and
+station management stay admin-gated.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/workspace/kitchen/tickets` | The KDS queue/expedite read: tickets oldest-first with items and per-item elapsed times. Without filters only the active queue (`queued`/`preparing`/`ready`); `?stationId=` narrows to one station's board and `?state=` selects an exact state (including `served`/`recalled` history). Permission `kitchen:read`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/start` | Start the ticket: `queued`/`recalled` → `preparing`, stamping `started_at` on its queued items (transition rows written). Emits `kitchen.ticket.updated`. Permission `kitchen:ticket:bump`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/bump` | First bump: every live item flips ready (`queued` items jump straight to ready — a bulk bump is one motion on the pass) and the ticket → `ready`, emitting `kitchen.ticket.ready`. Second bump on a ready ticket: the expo's terminal `served`, emitting `kitchen.ticket.served`. Permission `kitchen:ticket:bump`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/recall` | Recall a served ticket within the 30-minute window: `served` → `recalled`, every ready item re-queued (timers cleared, transition rows written) so the flow restarts. Beyond the window is a 409. Permission `kitchen:ticket:recall`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/items/{itemId}/start` | Start one item: `queued` → `preparing` (`started_at` + transition row); a queued ticket whose first item starts follows to `preparing`. Emits `kitchen.ticket.updated`. Permission `kitchen:ticket:bump`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/items/{itemId}/bump` | Bump one item: `preparing` → `ready` (`bumped_at` + transition row); when every live item is ready the ticket follows to `ready` and `kitchen.ticket.ready` emits. Permission `kitchen:ticket:bump`. |
+| POST | `/workspace/kitchen/tickets/{ticketId}/items/{itemId}/reroute` | Re-route an un-bumped item (`{ stationId }`): the destination station must belong to the workspace; a transition row names the move in its reason. Emits `kitchen.ticket.updated`. Permission `kitchen:ticket:reroute` (admin-gated). |
 
 Deliveries POST the envelope to the subscription's url with
 `X-RM-Signature: t=<unix ts>,v1=<hex hmac-sha256>` computed over `timestamp.body` with the

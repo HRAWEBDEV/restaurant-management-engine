@@ -4,10 +4,10 @@
 (catalog, floor, orders, kitchen, inventory, staff, payments, reporting). It is mid-build:
 auth, organization, user, workspace, member, and invitation routes; the full tenancy schema
 (organizations, workspaces, members, invitations, activity logs); services for those aggregates;
-a permissions scaffold; and Phases 1-4 of the operational domains — the catalog (M2), recipes &
-inventory (M3, now consuming order-driven depletion), the floor (M4), and the orders engine
-(M5) — are complete. The remaining operational domain modules (kitchen, payments, staff,
-reporting) are not built yet — their delivery plan is `docs/plan.md` with one doc per phase
+a permissions scaffold; and Phases 1-5 of the operational domains — the catalog (M2), recipes &
+inventory (M3, now consuming order-driven depletion), the floor (M4), the orders engine
+(M5), and the kitchen (M6) — are complete. The remaining operational domain modules (payments,
+staff, reporting) are not built yet — their delivery plan is `docs/plan.md` with one doc per phase
 under `docs/plan/`.
 
 Design/scope lives in the docs — load them only when the task needs them:
@@ -55,7 +55,9 @@ src/events/                   the domain events machinery: eventTypes (typed reg
                               eventEnvelope (channel envelope), bus (post-commit, fire-and-forget),
                               sseRegistry (live fan-out), webhookEnqueue + channels (bus
                               consumers, registered at startup, never as import side effects),
-                              webhookDeliveryWorker (table-driven poll + trigger, ~5s)
+                              webhookDeliveryWorker (table-driven poll + trigger, ~5s),
+                              subscribers/ (domain consumers: kitchen.ts turns fired courses
+                              into routed tickets and propagates line voids)
 src/middlewares/              authMiddleware (session -> context, 401 NOT_SIGNED_IN),
                               organizationMemberMiddleware (x-organization-id -> membership row),
                               workspaceRoleMiddleware (x-workspace-id -> workspace role; owners
@@ -63,7 +65,7 @@ src/middlewares/              authMiddleware (session -> context, 401 NOT_SIGNED
                               permission middleware) — the org member middleware is consumed
                               by the invitation and direct-user routes; the workspace role
                               middleware by every workspace-scoped mount (catalog, inventory,
-                              floor, activity, events, webhooks)
+                              floor, orders, kitchen, activity, events, webhooks)
 src/services/                 DB-access classes (organizations, organization members,
                               organization invitations, workspaces, workspace members, users,
                               ActivityLogger, EventLogger, DomainEventsService (SSE backlog),
@@ -76,7 +78,10 @@ src/services/                 DB-access classes (organizations, organization mem
                               purchase orders, recipes, modifier ingredient links, stock
                               counts), and the floor aggregates (sections, tables —
                               the state machine, layout, merge/split, grid read —,
-                              reservations); AccountsService orchestrates
+                              reservations), the kitchen aggregates (kitchen tickets —
+                              the event-driven projection and KDS state machines —,
+                              kitchen stations incl. default-station resolution);
+                              AccountsService orchestrates
                               organization + default workspace)
 src/services/catalog/         pure resolution helpers (resolveItemPrice,
                               resolveItemAvailability)
@@ -109,6 +114,7 @@ src/v1/api/routes/*.ts        route modules per domain (auth, organizations, use
                               par levels — floor: sections, tables (state machine, merge/
                               split, layout, grid), reservations — orders (lifecycle,
                               line items, courses, checks, discounts, public status) —
+                              kitchen (KDS ticket queue, start/bump/recall/reroute) —
                               activity, events (SSE), webhooks wired)
 static/                       served at /static/* (serveStatic); uploaded assets, not committed
 src/v1/utils/apiErrorResponse.ts  errorResponseSchema + createErrorResponse
@@ -208,8 +214,9 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   per entity), with types declared in the typed registry `src/events/eventTypes.ts` mirroring
   the audit vocabulary (`domain.entity.action`), and dispatch the committed row on the
   post-commit bus (`src/events/bus.ts`) — never before commit. Channel consumers (SSE
-  fan-out, webhook enqueue -> delivery worker, and the inventory depletion subscriber
-  consuming `order.course.fired` / `order.placed`) are registered at startup via
+  fan-out, webhook enqueue -> delivery worker, the inventory depletion subscriber
+  consuming `order.course.fired` / `order.placed`, and the kitchen subscriber
+  consuming `order.course.fired` / `order.item.voided`) are registered at startup via
   `src/events/channels.ts`; they are fire-and-forget and must never fail a mutation. The
   catalog mutations (categories, tax classes, kitchen stations, menu items incl. the 86
   `sold_out`/`restocked` transitions, item variants, modifier groups + modifiers incl.
@@ -271,7 +278,10 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
    `order:create`, `order:edit` on place/items/courses/customer/notes,
    `order:item:add`, `order:item:void`, `order:item:comp` (also granted at
    organization level), `order:discount:apply`, `order:cancel`,
-   `order:check:create`/`order:check:update` on split/merge/transfer), activity
+   `order:check:create`/`order:check:update` on split/merge/transfer), kitchen
+   (`kitchen:read`, `kitchen:ticket:bump` on start/bump incl. item-level,
+   `kitchen:ticket:recall`, `kitchen:ticket:reroute`; members hold the KDS
+   surface — read, bump, recall), activity
    (`activity:read`, every role), events (`event:read`, every role), and webhooks
    (`webhook:manage`, admin only) routes. The organization-scoped direct user creation route
    enforces `organization:user:create` the same way. No other route or
@@ -302,16 +312,20 @@ auth-schema.ts                Better Auth tables + user Zod schemas (generated)
   layout/grid, reservations — orders (Phase 4: the order lifecycle, line items with
   frozen catalog snapshots, courses, checks, discounts, the pure totals engine in
   `src/services/orders/`, idempotency keys, and the public guest status read) —
-  activity feed, SSE events stream, webhooks). Phases 1-4 (catalog, recipes &
-  inventory, floor, orders) are complete; the remaining operational domain
-  modules (kitchen, staff, payments, reporting) are not built yet — see
+  kitchen — Phase 5: the KDS ticket queue with elapsed times, ticket/item
+  start/bump, window-checked recall, and reroute; tickets are never created
+  by a route, the subscriber projects fired courses and voids) —
+  activity feed, SSE events stream, webhooks). Phases 1-5 (catalog, recipes &
+  inventory, floor, orders, kitchen) are complete; the remaining operational
+  domain modules (payments, staff, reporting) are not built yet — see
   `docs/plan.md`. `ActivityLogger` is called from the organizations, workspaces, members,
   invitations, catalog, tax class, kitchen station, menu item, item variant, modifier
   group, item modifier group, availability window, ingredients (incl. par levels),
   unit conversions, suppliers, purchase orders, recipes, modifier ingredient links, stock
-  counts, webhooks, floor (sections, tables, reservations), and orders (lifecycle,
-  line items, checks, discounts) services; `EventLogger` from the catalog, inventory,
-  floor, and orders services (the current producers). Pure resolution helpers live in
+  counts, webhooks, floor (sections, tables, reservations), orders (lifecycle,
+  line items, checks, discounts), and kitchen tickets services; `EventLogger`
+  from the catalog, inventory, floor, orders, and kitchen services (the
+  current producers). Pure resolution helpers live in
   `src/services/catalog/` (`resolveItemPrice`, `resolveItemAvailability`), the
   unit-math helpers in `src/services/inventory/`
   (`resolveConversionFactor`, `convertQuantityToBase`), and the money engine in

@@ -29,6 +29,7 @@ import { availabilityRoutes } from "./routes/availability";
 import { menuRoutes } from "./routes/menu";
 import { ordersPublicRoutes } from "./routes/ordersPublic";
 import { ordersRoutes } from "./routes/orders";
+import { kitchenRoutes } from "./routes/kitchen";
 import { inventoryIngredientsRoutes } from "./routes/inventoryIngredients";
 import { inventoryUnitConversionsRoutes } from "./routes/inventoryUnitConversions";
 import { inventoryStockRoutes } from "./routes/inventoryStock";
@@ -193,6 +194,13 @@ apiV1Routes.route("/", floorReservationsRoutes);
 // version; the lifecycle emits order.* events (fired courses drive the
 // depletion subscriber and, in Phase 5, kitchen tickets).
 apiV1Routes.route("/", ordersRoutes);
+
+// workspace-scoped kitchen (KDS) routes: same mount pattern; the workspace
+// is addressed only by the x-workspace-id header and requireLevelPermissions
+// enforces the kitchen grants. Tickets are never created here — the kitchen
+// subscriber turns fired courses into routed tickets; these routes operate
+// the queue -> start -> bump -> recall flow (docs/plan/05-kitchen.md).
+apiV1Routes.route("/", kitchenRoutes);
 
 // workspace-scoped activity feed: same mount pattern as the catalog routes;
 // activity:read is granted to every workspace role, so any member can read

@@ -36,15 +36,17 @@ describe("kitchen stations schemas", () => {
     expect(result.success).toBe(false);
   });
 
-  it("update schema only accepts the name", () => {
-    const parsed = updateKitchenStationSchema.parse({ name: "Saute" });
-    expect(parsed).toEqual({ name: "Saute" });
+  it("update schema only accepts the name and position", () => {
+    const parsed = updateKitchenStationSchema.parse({
+      name: "Saute",
+      position: 5,
+    });
+    expect(parsed).toEqual({ name: "Saute", position: 5 });
   });
 
   it("update schema strips fields outside its pick list", () => {
     const parsed = updateKitchenStationSchema.parse({
       name: "Saute",
-      position: 5,
       workspaceId: validRow.workspaceId,
     });
     expect(parsed).toEqual({ name: "Saute" });

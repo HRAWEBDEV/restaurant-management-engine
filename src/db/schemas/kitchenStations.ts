@@ -47,8 +47,11 @@ const insertKitchenStationSchema = createInsertSchema(kitchenStations).omit({
   updatedAt: true,
   workspaceId: true,
 });
+// Phase 5: position is the routing config — the station first by position
+// is the default station items without a station_id route to.
 const updateKitchenStationSchema = createUpdateSchema(kitchenStations).pick({
   name: true,
+  position: true,
 });
 
 export type { KitchenStation, InsertKitchenStation };

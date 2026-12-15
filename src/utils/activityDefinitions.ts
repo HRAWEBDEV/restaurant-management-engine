@@ -22,6 +22,7 @@ import type { Order } from "../db/schemas/orders";
 import type { OrderLineItem } from "../db/schemas/orderLineItems";
 import type { Check } from "../db/schemas/checks";
 import type { OrderDiscount } from "../db/schemas/orderDiscounts";
+import type { KitchenTicket } from "../db/schemas/kitchenTickets";
 import type { OrganizationInvitation } from "../db/schemas/organizationInvitations";
 import type { OrganizationMember } from "../db/schemas/organizationMembers";
 import type { Organization } from "../db/schemas/organizations";
@@ -645,6 +646,27 @@ const orderDiscountActivity = defineActivity<OrderDiscount>()({
 type OrderDiscountActivityAction =
   (typeof orderDiscountActivity)["actions"][number];
 
+/**
+ * Audit definition for kitchen tickets. Ticket creation is event-driven
+ * (the fired-course subscriber — its rows are written with `source:
+ * "event"` and no signed-in actor); the actions are the lifecycle verbs.
+ * Item churn (starts, bumps, reroutes, void propagation) rides the event
+ * stream and the append-only `ticket_item_transitions`, not this row.
+ */
+const kitchenTicketActivity = defineActivity<KitchenTicket>()({
+  entityType: "kitchen_ticket",
+  actions: ["created", "updated", "ready", "served", "recalled"],
+  diff: ["state", "stationId"],
+  summarize: ({ action, actor, before, after }) => {
+    const state = after?.state ?? before?.state;
+
+    return `${actor} ${action} kitchen ticket${state ? ` (${state})` : ""}`;
+  },
+});
+
+type KitchenTicketActivityAction =
+  (typeof kitchenTicketActivity)["actions"][number];
+
 export type {
   WorkspaceActivityAction,
   OrganizationActivityAction,
@@ -675,6 +697,7 @@ export type {
   OrderLineItemActivityAction,
   CheckActivityAction,
   OrderDiscountActivityAction,
+  KitchenTicketActivityAction,
 };
 export {
   workspaceActivity,
@@ -706,4 +729,5 @@ export {
   orderLineItemActivity,
   checkActivity,
   orderDiscountActivity,
+  kitchenTicketActivity,
 };

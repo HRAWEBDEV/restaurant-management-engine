@@ -1,6 +1,21 @@
 # Phase 5 — Kitchen
 
-Status: **planned** · Depends on: Phases 1, 4 · Milestone: **M6 — kitchen flow (first end-to-end service)**
+Status: **complete** · Depends on: Phases 1, 4 · Milestone: **M6 — kitchen flow (first end-to-end service)**
+
+Built as designed, with three implementation notes:
+
+- The ticket dedupe key is `(workspace_id, source_event_id, station_id)` — one event
+  creates one ticket *per station*, and `source_event_id` stores the committing
+  `order.course.fired` event's `seq` (the domain event's identity is its `seq`; there is
+  no uuid id). The per-line uniqueness on `kitchen_ticket_items.line_item_id` keeps
+  courseless "fire-with-next" lines from doubling onto a later course's tickets.
+- Ticket-level `bump` walks queued/preparing tickets to ready (marking every live item
+  ready, queued items jumping straight to ready — a bulk bump is one motion on the pass)
+  and a second bump on a ready ticket is the expo's terminal `served`. Item-level bumps
+  stay strict (`queued → preparing → ready`).
+- Reprint (a print channel) and course-sequencing display are deferred — no print
+  consumer exists yet. Station routing config is the station `position` (the first by
+  position is the default), editable in place via the Phase 1 station routes.
 
 ## Goal
 
@@ -87,8 +102,8 @@ timings from `ticket_item_transitions`; a future floor integration flips table s
 
 ## Definition of done
 
-- [ ] Three tables migrated with dedupe + history indexes.
-- [ ] Fired courses reliably produce routed tickets; voids propagate.
-- [ ] KDS flow (queue → start → bump → recall) operable with timers recorded.
-- [ ] Tests green, typecheck clean; docs updated (Kitchen → **Built**; end-to-end demo:
+- [x] Three tables migrated with dedupe + history indexes.
+- [x] Fired courses reliably produce routed tickets; voids propagate.
+- [x] KDS flow (queue → start → bump → recall) operable with timers recorded.
+- [x] Tests green, typecheck clean; docs updated (Kitchen → **Built**; end-to-end demo:
       seat → order → fire → bump → ready recorded in `product-scope.md`).

@@ -45,8 +45,16 @@ Built and wired today (see `docs/architecture.md`, `docs/data-model.md`, `docs/a
   idempotent mutations (`Idempotency-Key` claim/replay), the public guest status read, and
   the depletion subscriber feeding Phase 2's stock ledger; placing a dine-in order drives
   the table's `seated → ordered` edge on the same transaction.
+- **Phase 5 complete — the kitchen** (M6): a subscriber turns fired courses into one
+  routed kitchen ticket per station (replay-safe by construction via the
+  `(workspace_id, source_event_id, station_id)` dedupe key), line voids propagate onto
+  ticket items, the default-station/expo fallback routes un-routed items, and the KDS
+  flow — queue with elapsed times, start, item start/bump, ticket bump (ready → served),
+  window-checked recall, and re-route — writes an append-only `ticket_item_transitions`
+  timing ledger for Phase 8. The first end-to-end service demo (seat → order → fire →
+  bump → ready) is recorded in `product-scope.md`.
 
-Phases 5-8 (kitchen, payments, staff, reporting) are next;
+Phases 6-8 (payments, staff, reporting) are next;
 Phase 9's subscription/delivery layer already shipped with the events scaffold.
 
 ## Target
@@ -85,7 +93,7 @@ payment capture and settlement, recipes & inventory, labor & tips, and derived r
 | 2 — Recipes & inventory | [02-inventory-recipes.md](plan/02-inventory-recipes.md) | Ingredients, UoM, recipes/BOM, suppliers, POs, stock ledger, counts, waste | 0, 1 |
 | 3 — Floor | [03-floor.md](plan/03-floor.md) | Sections, tables + states, layout, reservations, merge/split | 0 |
 | 4 — Orders engine | [04-orders.md](plan/04-orders.md) | Order lifecycle state machine, line items + modifiers, coursing, checks, discounts, voids/comps, idempotency, optimistic concurrency | 0, 1, 3 — **complete** |
-| 5 — Kitchen | [05-kitchen.md](plan/05-kitchen.md) | Auto-generated tickets, station routing, KDS flow (queue → bump → recall) | 1, 4 |
+| 5 — Kitchen | [05-kitchen.md](plan/05-kitchen.md) | Auto-generated tickets, station routing, KDS flow (queue → bump → recall) | 1, 4 — **complete** |
 | 6 — Payments | [06-payments.md](plan/06-payments.md) | Payment ledger, tenders, split/partial, tips, refunds, cash drawer, EOD close | 0, 4 |
 | 7 — Staff & labor | [07-staff-labor.md](plan/07-staff-labor.md) | Staff profiles + PIN clock-in, time clock, schedules, labor cost, tip pools | 0, 4, 6 |
 | 8 — Reporting | [08-reporting.md](plan/08-reporting.md) | Sales, COGS, labor %, menu engineering, waste variance, turn times; business-day boundaries | 1–7 |

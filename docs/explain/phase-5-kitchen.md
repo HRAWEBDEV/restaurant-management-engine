@@ -4,9 +4,12 @@ A guided tour of the planned Phase 5 data model, written for a programmer who
 does not know restaurant management. Each table gets: what it is for, what
 every field is for, and an example.
 
-> **Status: planned, not yet built.** This explains the *design* captured in
-> `docs/plan/05-kitchen.md`. Field details below are the design intent, not
-> reviewed migration SQL yet.
+> **Status: built.** This explains the *design* captured in
+> `docs/plan/05-kitchen.md`; the implementation matches it, with three
+> notes recorded in the phase doc's status header (the dedupe key is
+> `(workspace_id, source_event_id, station_id)` over the event `seq`, the
+> ticket bump is a two-stage ready → served flow, and reprint/sequencing
+> are deferred).
 
 **The restaurant problem it solves:** the kitchen does not read orders — a
 cook facing 30 simultaneous orders doesn't want "table 12's order"; they want

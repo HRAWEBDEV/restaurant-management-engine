@@ -4,6 +4,7 @@ import type { DBExecutor } from "../db/connect";
 import {
   kitchenStations,
   selectKitchenStationSchema,
+  type KitchenStation,
 } from "../db/schemas/kitchenStations";
 import { workspaces } from "../db/schemas/workspaces";
 import { kitchenStationActivity } from "../utils/activityDefinitions";
@@ -26,6 +27,19 @@ type CreateStationProps = CreateStationInput & {
   userId: string;
 };
 
+type ResolveDefaultStationProps = {
+  workspaceId: string;
+  /** The shared db or the caller's transaction executor. */
+  executor: DBExecutor;
+};
+
+/**
+ * The catch-all station auto-created on a workspace's first un-routed item
+ * (docs/plan/05-kitchen.md): items whose menu item carries no station_id
+ * route here when the workspace has no stations yet.
+ */
+const DEFAULT_STATION_NAME = "Expo";
+
 const createStationResponseSchema = z.object({
   station: selectKitchenStationSchema.nullable(),
 });
@@ -34,6 +48,9 @@ type CreateStationResponse = z.infer<typeof createStationResponseSchema>;
 
 const updateStationSchema = z.object({
   name: z.string().min(1).max(100).optional(),
+  // Phase 5: position is the routing config — the station first by position
+  // is the default station items without a station_id route to.
+  position: z.number().int().min(0).optional(),
 });
 
 type UpdateStationInput = z.infer<typeof updateStationSchema>;
@@ -230,7 +247,14 @@ class KitchenStationsService {
       return { station: null };
     }
 
-    if (props.name === undefined || props.name === existing.name) {
+    if (props.name === undefined && props.position === undefined) {
+      return { station: existing };
+    }
+
+    const name = props.name ?? existing.name;
+    const position = props.position ?? existing.position;
+
+    if (name === existing.name && position === existing.position) {
       return { station: existing };
     }
 
@@ -248,7 +272,7 @@ class KitchenStationsService {
       const { station, event } = await this.db.transaction(async (tx) => {
         const [station] = await tx
           .update(kitchenStations)
-          .set({ name: props.name })
+          .set({ name, position })
           .where(
             and(
               eq(kitchenStations.id, props.id),
@@ -365,6 +389,57 @@ class KitchenStationsService {
   }
 
   /**
+   * Resolves the station an item without a `station_id` routes to (docs/
+   * plan/05-kitchen.md): the workspace's first station by position; when the
+   * workspace has no stations at all, the "Expo" catch-all is created on
+   * first use. Must run inside the caller's transaction so the catch-all's
+   * first use is atomic with the ticket creation that needs it.
+   *
+   * Returns null only when the workspace does not exist.
+   */
+  async resolveDefaultStation(
+    props: ResolveDefaultStationProps,
+  ): Promise<KitchenStation | null> {
+    const [first] = await props.executor
+      .select()
+      .from(kitchenStations)
+      .where(eq(kitchenStations.workspaceId, props.workspaceId))
+      .orderBy(asc(kitchenStations.position), asc(kitchenStations.createdAt))
+      .limit(1);
+
+    if (first) {
+      return first;
+    }
+
+    const [expo] = await props.executor
+      .insert(kitchenStations)
+      .values({
+        workspaceId: props.workspaceId,
+        name: DEFAULT_STATION_NAME,
+        position: 0,
+      })
+      .onConflictDoNothing({
+        target: [kitchenStations.workspaceId, kitchenStations.name],
+      })
+      .returning();
+
+    if (expo) {
+      return expo;
+    }
+
+    // Lost a create race against a concurrent first use (or the workspace
+    // pre-created a station between the select and the insert): re-read.
+    const [retry] = await props.executor
+      .select()
+      .from(kitchenStations)
+      .where(eq(kitchenStations.workspaceId, props.workspaceId))
+      .orderBy(asc(kitchenStations.position), asc(kitchenStations.createdAt))
+      .limit(1);
+
+    return retry ?? null;
+  }
+
+  /**
    * Resolves the organization a workspace belongs to, for the audit rows'
    * tenant scope. Returns null when the workspace does not exist.
    */
@@ -402,6 +477,7 @@ export type {
   UpdateStationInput,
   UpdateStationProps,
   UpdateStationResponse,
+  ResolveDefaultStationProps,
 };
 export {
   createStationSchema,
@@ -411,5 +487,6 @@ export {
   getKitchenStationsFiltersSchema,
   getKitchenStationsResponseSchema,
   getKitchenStationByIdResponseSchema,
+  DEFAULT_STATION_NAME,
   KitchenStationsService,
 };
