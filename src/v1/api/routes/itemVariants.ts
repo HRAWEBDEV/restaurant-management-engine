@@ -30,6 +30,7 @@ const itemVariantsRoutes = new OpenAPIHono<{
 }>();
 
 const getItemVariantsRoute = createRoute({
+  operationId: "getItemVariants",
   method: "get",
   path: "/workspace/catalog/items/{itemId}/variants",
   middleware: [
@@ -94,6 +95,7 @@ const getItemVariantsRoute = createRoute({
 });
 
 const createItemVariantRoute = createRoute({
+  operationId: "createItemVariant",
   method: "post",
   path: "/workspace/catalog/items/{itemId}/variants",
   middleware: [
@@ -174,6 +176,7 @@ const createItemVariantRoute = createRoute({
 });
 
 const updateItemVariantRoute = createRoute({
+  operationId: "updateItemVariant",
   method: "patch",
   path: "/workspace/catalog/items/{itemId}/variants/{variantId}",
   middleware: [
@@ -257,6 +260,7 @@ const updateItemVariantRoute = createRoute({
 });
 
 const deleteItemVariantRoute = createRoute({
+  operationId: "deleteItemVariant",
   method: "delete",
   path: "/workspace/catalog/items/{itemId}/variants/{variantId}",
   middleware: [

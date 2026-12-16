@@ -65,6 +65,7 @@ const updateMenuItemImageBodySchema = z.object({
 });
 
 const getMenuItemsRoute = createRoute({
+  operationId: "getMenuItems",
   method: "get",
   path: "/workspace/catalog/items",
   middleware: [
@@ -119,6 +120,7 @@ const getMenuItemsRoute = createRoute({
 });
 
 const createMenuItemRoute = createRoute({
+  operationId: "createMenuItem",
   method: "post",
   path: "/workspace/catalog/items",
   middleware: [
@@ -189,6 +191,7 @@ const createMenuItemRoute = createRoute({
 });
 
 const getMenuItemByIdRoute = createRoute({
+  operationId: "getMenuItemById",
   method: "get",
   path: "/workspace/catalog/items/{itemId}",
   middleware: [
@@ -253,6 +256,7 @@ const getMenuItemByIdRoute = createRoute({
 });
 
 const updateMenuItemRoute = createRoute({
+  operationId: "updateMenuItem",
   method: "patch",
   path: "/workspace/catalog/items/{itemId}",
   middleware: [
@@ -326,6 +330,7 @@ const updateMenuItemRoute = createRoute({
 });
 
 const updateMenuItemImageRoute = createRoute({
+  operationId: "updateMenuItemImage",
   method: "put",
   path: "/workspace/catalog/items/{itemId}/image",
   middleware: [
@@ -398,6 +403,7 @@ const updateMenuItemImageRoute = createRoute({
 });
 
 const archiveMenuItemRoute = createRoute({
+  operationId: "archiveMenuItem",
   method: "delete",
   path: "/workspace/catalog/items/{itemId}",
   middleware: [
@@ -454,6 +460,7 @@ const archiveMenuItemRoute = createRoute({
 });
 
 const setSoldOutRoute = createRoute({
+  operationId: "setSoldOut",
   method: "post",
   path: "/workspace/catalog/items/{itemId}/sold-out",
   middleware: [
@@ -526,6 +533,7 @@ const setSoldOutRoute = createRoute({
 });
 
 const restockMenuItemRoute = createRoute({
+  operationId: "restockMenuItem",
   method: "delete",
   path: "/workspace/catalog/items/{itemId}/sold-out",
   middleware: [

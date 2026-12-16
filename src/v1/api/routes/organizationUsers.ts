@@ -26,6 +26,7 @@ const organizationUsersRoutes = new OpenAPIHono<{
 }>();
 
 const createOrganizationUserRoute = createRoute({
+  operationId: "createOrganizationUser",
   method: "post",
   path: "/organization/users",
   middleware: [

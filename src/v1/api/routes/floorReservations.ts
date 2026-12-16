@@ -33,6 +33,7 @@ const floorReservationsRoutes = new OpenAPIHono<{
 }>();
 
 const getReservationsRoute = createRoute({
+  operationId: "getReservations",
   method: "get",
   path: "/workspace/floor/reservations",
   middleware: [
@@ -78,6 +79,7 @@ const getReservationsRoute = createRoute({
 });
 
 const createReservationRoute = createRoute({
+  operationId: "createReservation",
   method: "post",
   path: "/workspace/floor/reservations",
   middleware: [
@@ -147,6 +149,7 @@ const createReservationRoute = createRoute({
 });
 
 const getReservationRoute = createRoute({
+  operationId: "getReservation",
   method: "get",
   path: "/workspace/floor/reservations/{reservationId}",
   middleware: [
@@ -203,6 +206,7 @@ const getReservationRoute = createRoute({
 });
 
 const updateReservationRoute = createRoute({
+  operationId: "updateReservation",
   method: "patch",
   path: "/workspace/floor/reservations/{reservationId}",
   middleware: [
@@ -284,6 +288,7 @@ const updateReservationRoute = createRoute({
 });
 
 const deleteReservationRoute = createRoute({
+  operationId: "deleteReservation",
   method: "delete",
   path: "/workspace/floor/reservations/{reservationId}",
   middleware: [
@@ -340,6 +345,7 @@ const deleteReservationRoute = createRoute({
 });
 
 const seatReservationRoute = createRoute({
+  operationId: "seatReservation",
   method: "post",
   path: "/workspace/floor/reservations/{reservationId}/seat",
   middleware: [

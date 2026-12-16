@@ -50,6 +50,7 @@ const redeliverDeliveryParamSchema = webhookIdParamSchema.extend({
 });
 
 const listWebhooksRoute = createRoute({
+  operationId: "listWebhooks",
   method: "get",
   path: "/workspace/webhooks",
   middleware: [
@@ -95,6 +96,7 @@ const listWebhooksRoute = createRoute({
 });
 
 const createWebhookRoute = createRoute({
+  operationId: "createWebhook",
   method: "post",
   path: "/workspace/webhooks",
   middleware: [
@@ -157,6 +159,7 @@ const createWebhookRoute = createRoute({
 });
 
 const updateWebhookRoute = createRoute({
+  operationId: "updateWebhook",
   method: "patch",
   path: "/workspace/webhooks/{id}",
   middleware: [
@@ -227,6 +230,7 @@ const updateWebhookRoute = createRoute({
 });
 
 const deleteWebhookRoute = createRoute({
+  operationId: "deleteWebhook",
   method: "delete",
   path: "/workspace/webhooks/{id}",
   middleware: [
@@ -281,6 +285,7 @@ const deleteWebhookRoute = createRoute({
 });
 
 const listWebhookDeliveriesRoute = createRoute({
+  operationId: "listWebhookDeliveries",
   method: "get",
   path: "/workspace/webhooks/{id}/deliveries",
   middleware: [
@@ -344,6 +349,7 @@ const listWebhookDeliveriesRoute = createRoute({
 });
 
 const redeliverWebhookDeliveryRoute = createRoute({
+  operationId: "redeliverWebhookDelivery",
   method: "post",
   path: "/workspace/webhooks/{id}/deliveries/{deliveryId}/redeliver",
   middleware: [

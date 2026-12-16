@@ -25,6 +25,7 @@ const inventoryParLevelsRoutes = new OpenAPIHono<{
 }>();
 
 const getParLevelsRoute = createRoute({
+  operationId: "getParLevels",
   method: "get",
   path: "/workspace/inventory/par-levels",
   middleware: [
@@ -70,6 +71,7 @@ const getParLevelsRoute = createRoute({
 });
 
 const replaceParLevelsRoute = createRoute({
+  operationId: "replaceParLevels",
   method: "put",
   path: "/workspace/inventory/par-levels",
   middleware: [

@@ -27,6 +27,7 @@ const availabilityRoutes = new OpenAPIHono<{
 }>();
 
 const getAvailabilityWindowsRoute = createRoute({
+  operationId: "getAvailabilityWindows",
   method: "get",
   path: "/workspace/catalog/items/{itemId}/availability",
   middleware: [
@@ -91,6 +92,7 @@ const getAvailabilityWindowsRoute = createRoute({
 });
 
 const createAvailabilityWindowRoute = createRoute({
+  operationId: "createAvailabilityWindow",
   method: "post",
   path: "/workspace/catalog/items/{itemId}/availability",
   middleware: [
@@ -164,6 +166,7 @@ const createAvailabilityWindowRoute = createRoute({
 });
 
 const deleteAvailabilityWindowRoute = createRoute({
+  operationId: "deleteAvailabilityWindow",
   method: "delete",
   path: "/workspace/catalog/items/{itemId}/availability/{windowId}",
   middleware: [

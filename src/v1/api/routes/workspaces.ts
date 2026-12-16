@@ -46,6 +46,7 @@ function effectiveWorkspaceRole(
 }
 
 const getWorkspacesRoute = createRoute({
+  operationId: "getWorkspaces",
   method: "get",
   path: "/",
   tags: ["workspaces"],
@@ -73,6 +74,7 @@ const getWorkspacesRoute = createRoute({
 });
 
 const createWorkspaceRoute = createRoute({
+  operationId: "createWorkspace",
   method: "post",
   path: "/",
   tags: ["workspaces"],
@@ -137,6 +139,7 @@ const createWorkspaceRoute = createRoute({
 });
 
 const getWorkspaceByIdRoute = createRoute({
+  operationId: "getWorkspaceById",
   method: "get",
   path: "/{id}",
   tags: ["workspaces"],
@@ -179,6 +182,7 @@ const getWorkspaceByIdRoute = createRoute({
 });
 
 const updateWorkspaceRoute = createRoute({
+  operationId: "updateWorkspace",
   method: "patch",
   path: "/{id}",
   tags: ["workspaces"],
@@ -250,6 +254,7 @@ const updateWorkspaceMemberRoleBodySchema = z.object({
 });
 
 const getWorkspaceMembersRoute = createRoute({
+  operationId: "getWorkspaceMembers",
   method: "get",
   path: "/{id}/members",
   tags: ["workspaces"],
@@ -296,6 +301,7 @@ const addWorkspaceMemberBodySchema = z.object({
 });
 
 const addWorkspaceMemberRoute = createRoute({
+  operationId: "addWorkspaceMember",
   method: "post",
   path: "/{id}/members",
   tags: ["workspaces"],
@@ -370,6 +376,7 @@ const addWorkspaceMemberRoute = createRoute({
 });
 
 const updateWorkspaceMemberRoleRoute = createRoute({
+  operationId: "updateWorkspaceMemberRole",
   method: "patch",
   path: "/{id}/members/{memberId}",
   tags: ["workspaces"],
@@ -437,6 +444,7 @@ const updateWorkspaceMemberRoleRoute = createRoute({
 });
 
 const removeWorkspaceMemberRoute = createRoute({
+  operationId: "removeWorkspaceMember",
   method: "delete",
   path: "/{id}/members/{memberId}",
   tags: ["workspaces"],
@@ -488,6 +496,7 @@ const removeWorkspaceMemberRoute = createRoute({
 });
 
 const leaveWorkspaceRoute = createRoute({
+  operationId: "leaveWorkspace",
   method: "delete",
   path: "/{id}/members/me",
   tags: ["workspaces"],

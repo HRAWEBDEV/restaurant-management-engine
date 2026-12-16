@@ -27,6 +27,7 @@ const inventoryCountsRoutes = new OpenAPIHono<{
 }>();
 
 const getStockCountsRoute = createRoute({
+  operationId: "getStockCounts",
   method: "get",
   path: "/workspace/inventory/counts",
   middleware: [
@@ -72,6 +73,7 @@ const getStockCountsRoute = createRoute({
 });
 
 const createStockCountRoute = createRoute({
+  operationId: "createStockCount",
   method: "post",
   path: "/workspace/inventory/counts",
   middleware: [
@@ -133,6 +135,7 @@ const createStockCountRoute = createRoute({
 });
 
 const completeStockCountRoute = createRoute({
+  operationId: "completeStockCount",
   method: "post",
   path: "/workspace/inventory/counts/{countId}/complete",
   middleware: [

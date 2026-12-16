@@ -38,6 +38,7 @@ const floorTablesRoutes = new OpenAPIHono<{
 }>();
 
 const getFloorGridRoute = createRoute({
+  operationId: "getFloorGrid",
   method: "get",
   path: "/workspace/floor",
   middleware: [
@@ -83,6 +84,7 @@ const getFloorGridRoute = createRoute({
 });
 
 const getTablesRoute = createRoute({
+  operationId: "getTables",
   method: "get",
   path: "/workspace/floor/tables",
   middleware: [
@@ -128,6 +130,7 @@ const getTablesRoute = createRoute({
 });
 
 const createTableRoute = createRoute({
+  operationId: "createTable",
   method: "post",
   path: "/workspace/floor/tables",
   middleware: [
@@ -205,6 +208,7 @@ const createTableRoute = createRoute({
 });
 
 const getTableRoute = createRoute({
+  operationId: "getTable",
   method: "get",
   path: "/workspace/floor/tables/{tableId}",
   middleware: [
@@ -261,6 +265,7 @@ const getTableRoute = createRoute({
 });
 
 const updateTableRoute = createRoute({
+  operationId: "updateTable",
   method: "patch",
   path: "/workspace/floor/tables/{tableId}",
   middleware: [
@@ -341,6 +346,7 @@ const updateTableRoute = createRoute({
 });
 
 const deleteTableRoute = createRoute({
+  operationId: "deleteTable",
   method: "delete",
   path: "/workspace/floor/tables/{tableId}",
   middleware: [
@@ -406,6 +412,7 @@ const deleteTableRoute = createRoute({
 });
 
 const saveLayoutRoute = createRoute({
+  operationId: "saveLayout",
   method: "put",
   path: "/workspace/floor/layout",
   middleware: [
@@ -475,6 +482,7 @@ const saveLayoutRoute = createRoute({
 });
 
 const transitionTableStateRoute = createRoute({
+  operationId: "transitionTableState",
   method: "post",
   path: "/workspace/floor/tables/{tableId}/state",
   middleware: [
@@ -556,6 +564,7 @@ const transitionTableStateRoute = createRoute({
 });
 
 const seatTableRoute = createRoute({
+  operationId: "seatTable",
   method: "post",
   path: "/workspace/floor/tables/{tableId}/seat",
   middleware: [
@@ -636,6 +645,7 @@ const seatTableRoute = createRoute({
 });
 
 const mergeTablesRoute = createRoute({
+  operationId: "mergeTables",
   method: "post",
   path: "/workspace/floor/tables/{tableId}/merge",
   middleware: [
@@ -717,6 +727,7 @@ const mergeTablesRoute = createRoute({
 });
 
 const splitTableRoute = createRoute({
+  operationId: "splitTable",
   method: "post",
   path: "/workspace/floor/tables/{tableId}/split",
   middleware: [

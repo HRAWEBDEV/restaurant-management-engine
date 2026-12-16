@@ -29,6 +29,7 @@ const kitchenRoutes = new OpenAPIHono<{
 }>();
 
 const getTicketsRoute = createRoute({
+  operationId: "getTickets",
   method: "get",
   path: "/workspace/kitchen/tickets",
   middleware: [
@@ -78,6 +79,7 @@ const getTicketsRoute = createRoute({
 });
 
 const startTicketRoute = createRoute({
+  operationId: "startTicket",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/start",
   middleware: [
@@ -143,6 +145,7 @@ const startTicketRoute = createRoute({
 });
 
 const bumpTicketRoute = createRoute({
+  operationId: "bumpTicket",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/bump",
   middleware: [
@@ -208,6 +211,7 @@ const bumpTicketRoute = createRoute({
 });
 
 const recallTicketRoute = createRoute({
+  operationId: "recallTicket",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/recall",
   middleware: [
@@ -273,6 +277,7 @@ const recallTicketRoute = createRoute({
 });
 
 const startItemRoute = createRoute({
+  operationId: "startItem",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/items/{itemId}/start",
   middleware: [
@@ -339,6 +344,7 @@ const startItemRoute = createRoute({
 });
 
 const bumpItemRoute = createRoute({
+  operationId: "bumpItem",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/items/{itemId}/bump",
   middleware: [
@@ -405,6 +411,7 @@ const bumpItemRoute = createRoute({
 });
 
 const rerouteItemRoute = createRoute({
+  operationId: "rerouteItem",
   method: "post",
   path: "/workspace/kitchen/tickets/{ticketId}/items/{itemId}/reroute",
   middleware: [

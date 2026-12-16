@@ -30,6 +30,7 @@ const inventoryPurchaseOrdersRoutes = new OpenAPIHono<{
 }>();
 
 const getPurchaseOrdersRoute = createRoute({
+  operationId: "getPurchaseOrders",
   method: "get",
   path: "/workspace/inventory/purchase-orders",
   middleware: [
@@ -75,6 +76,7 @@ const getPurchaseOrdersRoute = createRoute({
 });
 
 const createPurchaseOrderRoute = createRoute({
+  operationId: "createPurchaseOrder",
   method: "post",
   path: "/workspace/inventory/purchase-orders",
   middleware: [
@@ -154,6 +156,7 @@ const createPurchaseOrderRoute = createRoute({
 });
 
 const getPurchaseOrderRoute = createRoute({
+  operationId: "getPurchaseOrder",
   method: "get",
   path: "/workspace/inventory/purchase-orders/{purchaseOrderId}",
   middleware: [
@@ -219,6 +222,7 @@ const getPurchaseOrderRoute = createRoute({
 });
 
 const sendPurchaseOrderRoute = createRoute({
+  operationId: "sendPurchaseOrder",
   method: "post",
   path: "/workspace/inventory/purchase-orders/{purchaseOrderId}/send",
   middleware: [
@@ -292,6 +296,7 @@ const sendPurchaseOrderRoute = createRoute({
 });
 
 const receivePurchaseOrderRoute = createRoute({
+  operationId: "receivePurchaseOrder",
   method: "post",
   path: "/workspace/inventory/purchase-orders/{purchaseOrderId}/receive",
   middleware: [
@@ -374,6 +379,7 @@ const receivePurchaseOrderRoute = createRoute({
 });
 
 const closePurchaseOrderRoute = createRoute({
+  operationId: "closePurchaseOrder",
   method: "post",
   path: "/workspace/inventory/purchase-orders/{purchaseOrderId}/close",
   middleware: [
@@ -447,6 +453,7 @@ const closePurchaseOrderRoute = createRoute({
 });
 
 const cancelPurchaseOrderRoute = createRoute({
+  operationId: "cancelPurchaseOrder",
   method: "post",
   path: "/workspace/inventory/purchase-orders/{purchaseOrderId}/cancel",
   middleware: [

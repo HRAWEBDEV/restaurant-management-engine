@@ -54,6 +54,7 @@ const streamHeadersSchema = tenantHeadersSchema.extend({
 });
 
 const getWorkspaceEventsRoute = createRoute({
+  operationId: "getWorkspaceEvents",
   method: "get",
   path: "/workspace/events",
   middleware: [

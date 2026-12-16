@@ -29,6 +29,7 @@ const floorSectionsRoutes = new OpenAPIHono<{
 }>();
 
 const getSectionsRoute = createRoute({
+  operationId: "getSections",
   method: "get",
   path: "/workspace/floor/sections",
   middleware: [
@@ -74,6 +75,7 @@ const getSectionsRoute = createRoute({
 });
 
 const createSectionRoute = createRoute({
+  operationId: "createSection",
   method: "post",
   path: "/workspace/floor/sections",
   middleware: [
@@ -151,6 +153,7 @@ const createSectionRoute = createRoute({
 });
 
 const updateSectionRoute = createRoute({
+  operationId: "updateSection",
   method: "patch",
   path: "/workspace/floor/sections/{sectionId}",
   middleware: [
@@ -231,6 +234,7 @@ const updateSectionRoute = createRoute({
 });
 
 const deleteSectionRoute = createRoute({
+  operationId: "deleteSection",
   method: "delete",
   path: "/workspace/floor/sections/{sectionId}",
   middleware: [

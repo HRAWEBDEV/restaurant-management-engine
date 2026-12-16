@@ -53,6 +53,7 @@ const getPermissionsResponseSchema = z.object({
 type GetPermissionsResponse = z.infer<typeof getPermissionsResponseSchema>;
 
 const getPermissionsRoute = createRoute({
+  operationId: "getPermissions",
   method: "get",
   path: "/permissions",
   tags: ["permissions"],

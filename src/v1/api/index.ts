@@ -47,6 +47,7 @@ import { usersRoutes } from "./routes/users";
 import { workspacesRoutes } from "./routes/workspaces";
 
 const checkHealth = createRoute({
+  operationId: "checkHealth",
   method: "get",
   description: "check if api is running",
   path: "/health",

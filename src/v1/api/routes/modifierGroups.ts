@@ -40,6 +40,7 @@ const modifierGroupsRoutes = new OpenAPIHono<{
 }>();
 
 const getModifierGroupsRoute = createRoute({
+  operationId: "getModifierGroups",
   method: "get",
   path: "/workspace/catalog/modifier-groups",
   middleware: [
@@ -85,6 +86,7 @@ const getModifierGroupsRoute = createRoute({
 });
 
 const createModifierGroupRoute = createRoute({
+  operationId: "createModifierGroup",
   method: "post",
   path: "/workspace/catalog/modifier-groups",
   middleware: [
@@ -155,6 +157,7 @@ const createModifierGroupRoute = createRoute({
 });
 
 const updateModifierGroupRoute = createRoute({
+  operationId: "updateModifierGroup",
   method: "patch",
   path: "/workspace/catalog/modifier-groups/{groupId}",
   middleware: [
@@ -236,6 +239,7 @@ const updateModifierGroupRoute = createRoute({
 });
 
 const archiveModifierGroupRoute = createRoute({
+  operationId: "archiveModifierGroup",
   method: "delete",
   path: "/workspace/catalog/modifier-groups/{groupId}",
   middleware: [
@@ -300,6 +304,7 @@ const archiveModifierGroupRoute = createRoute({
 });
 
 const getModifiersRoute = createRoute({
+  operationId: "getGroupModifiers",
   method: "get",
   path: "/workspace/catalog/modifier-groups/{groupId}/modifiers",
   middleware: [
@@ -364,6 +369,7 @@ const getModifiersRoute = createRoute({
 });
 
 const createModifierRoute = createRoute({
+  operationId: "createModifier",
   method: "post",
   path: "/workspace/catalog/modifier-groups/{groupId}/modifiers",
   middleware: [
@@ -444,6 +450,7 @@ const createModifierRoute = createRoute({
 });
 
 const updateModifierRoute = createRoute({
+  operationId: "updateModifier",
   method: "patch",
   path: "/workspace/catalog/modifier-groups/{groupId}/modifiers/{modifierId}",
   middleware: [
@@ -526,6 +533,7 @@ const updateModifierRoute = createRoute({
 });
 
 const archiveModifierRoute = createRoute({
+  operationId: "archiveModifier",
   method: "delete",
   path: "/workspace/catalog/modifier-groups/{groupId}/modifiers/{modifierId}",
   middleware: [
@@ -592,6 +600,7 @@ const archiveModifierRoute = createRoute({
 });
 
 const getChildrenRoute = createRoute({
+  operationId: "getChildModifierGroups",
   method: "get",
   path: "/workspace/catalog/modifier-groups/{groupId}/children",
   middleware: [
@@ -656,6 +665,7 @@ const getChildrenRoute = createRoute({
 });
 
 const attachChildRoute = createRoute({
+  operationId: "attachChildModifierGroup",
   method: "post",
   path: "/workspace/catalog/modifier-groups/{groupId}/children",
   middleware: [
@@ -738,6 +748,7 @@ const attachChildRoute = createRoute({
 });
 
 const detachChildRoute = createRoute({
+  operationId: "detachChildModifierGroup",
   method: "delete",
   path: "/workspace/catalog/modifier-groups/{groupId}/children/{childGroupId}",
   middleware: [

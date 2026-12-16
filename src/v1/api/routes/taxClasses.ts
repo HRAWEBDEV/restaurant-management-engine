@@ -33,6 +33,7 @@ const taxClassesRoutes = new OpenAPIHono<{
 }>();
 
 const getTaxClassesRoute = createRoute({
+  operationId: "getTaxClasses",
   method: "get",
   path: "/workspace/catalog/tax-classes",
   middleware: [
@@ -78,6 +79,7 @@ const getTaxClassesRoute = createRoute({
 });
 
 const createTaxClassRoute = createRoute({
+  operationId: "createTaxClass",
   method: "post",
   path: "/workspace/catalog/tax-classes",
   middleware: [
@@ -155,6 +157,7 @@ const createTaxClassRoute = createRoute({
 });
 
 const updateTaxClassRoute = createRoute({
+  operationId: "updateTaxClass",
   method: "patch",
   path: "/workspace/catalog/tax-classes/{taxClassId}",
   middleware: [
@@ -237,6 +240,7 @@ const updateTaxClassRoute = createRoute({
 });
 
 const deleteTaxClassRoute = createRoute({
+  operationId: "deleteTaxClass",
   method: "delete",
   path: "/workspace/catalog/tax-classes/{taxClassId}",
   middleware: [

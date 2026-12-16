@@ -71,6 +71,7 @@ const updateOrganizationLogoBodySchema = z.object({
 });
 
 const getOrganizationsRoute = createRoute({
+  operationId: "getOrganizations",
   method: "get",
   path: "/",
   tags: ["organizations"],
@@ -98,6 +99,7 @@ const getOrganizationsRoute = createRoute({
 });
 
 const getOrganizationByIdRoute = createRoute({
+  operationId: "getOrganizationById",
   method: "get",
   path: "/{id}",
   tags: ["organizations"],
@@ -139,6 +141,7 @@ const getOrganizationByIdRoute = createRoute({
 });
 
 const getOrganizationMembersRoute = createRoute({
+  operationId: "getOrganizationMembers",
   method: "get",
   path: "/{id}/members",
   tags: ["organizations"],
@@ -183,6 +186,7 @@ const getOrganizationMembersRoute = createRoute({
 });
 
 const updateOrganizationRoute = createRoute({
+  operationId: "updateOrganization",
   method: "patch",
   path: "/{id}",
   tags: ["organizations"],
@@ -249,6 +253,7 @@ const updateOrganizationRoute = createRoute({
 });
 
 const updateOrganizationLogoRoute = createRoute({
+  operationId: "updateOrganizationLogo",
   method: "put",
   path: "/{id}/logo",
   tags: ["organizations"],
@@ -320,6 +325,7 @@ const updateOrganizationMemberRoleBodySchema = z.object({
 });
 
 const updateOrganizationMemberRoleRoute = createRoute({
+  operationId: "updateOrganizationMemberRole",
   method: "patch",
   path: "/{id}/members/{memberId}",
   tags: ["organizations"],
@@ -396,6 +402,7 @@ const updateOrganizationMemberRoleRoute = createRoute({
 });
 
 const removeOrganizationMemberRoute = createRoute({
+  operationId: "removeOrganizationMember",
   method: "delete",
   path: "/{id}/members/{memberId}",
   tags: ["organizations"],
@@ -456,6 +463,7 @@ const removeOrganizationMemberRoute = createRoute({
 });
 
 const createAccountRoute = createRoute({
+  operationId: "createAccount",
   method: "post",
   path: "/account",
   tags: ["organizations"],

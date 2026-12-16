@@ -27,6 +27,7 @@ const inventorySuppliersRoutes = new OpenAPIHono<{
 }>();
 
 const getSuppliersRoute = createRoute({
+  operationId: "getSuppliers",
   method: "get",
   path: "/workspace/inventory/suppliers",
   middleware: [
@@ -72,6 +73,7 @@ const getSuppliersRoute = createRoute({
 });
 
 const createSupplierRoute = createRoute({
+  operationId: "createSupplier",
   method: "post",
   path: "/workspace/inventory/suppliers",
   middleware: [
@@ -149,6 +151,7 @@ const createSupplierRoute = createRoute({
 });
 
 const updateSupplierRoute = createRoute({
+  operationId: "updateSupplier",
   method: "patch",
   path: "/workspace/inventory/suppliers/{supplierId}",
   middleware: [

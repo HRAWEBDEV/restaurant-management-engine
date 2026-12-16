@@ -5,9 +5,12 @@ UI at `/api/v1/doc/ui`.
 
 ## Conventions
 
-- **Contract first.** Every endpoint is defined with `createRoute({ method, path, tags, request,
-  responses })` and registered with `router.openapi(route, handler)`. Every status code is
-  documented, including errors, using `errorResponseSchema`.
+- **Contract first.** Every endpoint is defined with `createRoute({ method, path, operationId,
+  tags, request, responses })` and registered with `router.openapi(route, handler)`. Every status
+  code is documented, including errors, using `errorResponseSchema`. Every route sets an
+  `operationId` — by convention the route's const name without the `Route` suffix (e.g.
+  `getSections`); it drives code-generated client method names and must stay globally unique
+  and stable across path changes.
 - **Validation.** Handlers read validated input via `c.req.valid("json" | "param" | "query" |
   "form")` — `form` for multipart file uploads.
 - **Zod import site.** Always `import { z } from "@hono/zod-openapi"`, never from `zod`, so schemas

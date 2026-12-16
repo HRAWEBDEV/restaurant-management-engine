@@ -28,6 +28,7 @@ const itemModifierGroupsRoutes = new OpenAPIHono<{
 }>();
 
 const getItemModifierGroupsRoute = createRoute({
+  operationId: "getItemModifierGroups",
   method: "get",
   path: "/workspace/catalog/items/{itemId}/modifier-groups",
   middleware: [
@@ -93,6 +94,7 @@ const getItemModifierGroupsRoute = createRoute({
 });
 
 const attachModifierGroupRoute = createRoute({
+  operationId: "attachModifierGroup",
   method: "post",
   path: "/workspace/catalog/items/{itemId}/modifier-groups",
   middleware: [
@@ -174,6 +176,7 @@ const attachModifierGroupRoute = createRoute({
 });
 
 const detachModifierGroupRoute = createRoute({
+  operationId: "detachModifierGroup",
   method: "delete",
   path: "/workspace/catalog/items/{itemId}/modifier-groups/{groupId}",
   middleware: [

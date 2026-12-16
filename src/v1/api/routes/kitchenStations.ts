@@ -31,6 +31,7 @@ const kitchenStationsRoutes = new OpenAPIHono<{
 }>();
 
 const getStationsRoute = createRoute({
+  operationId: "getStations",
   method: "get",
   path: "/workspace/catalog/stations",
   middleware: [
@@ -76,6 +77,7 @@ const getStationsRoute = createRoute({
 });
 
 const createStationRoute = createRoute({
+  operationId: "createStation",
   method: "post",
   path: "/workspace/catalog/stations",
   middleware: [
@@ -153,6 +155,7 @@ const createStationRoute = createRoute({
 });
 
 const updateStationRoute = createRoute({
+  operationId: "updateStation",
   method: "patch",
   path: "/workspace/catalog/stations/{stationId}",
   middleware: [
@@ -233,6 +236,7 @@ const updateStationRoute = createRoute({
 });
 
 const deleteStationRoute = createRoute({
+  operationId: "deleteStation",
   method: "delete",
   path: "/workspace/catalog/stations/{stationId}",
   middleware: [

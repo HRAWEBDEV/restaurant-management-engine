@@ -22,6 +22,7 @@ const menuRoutes = new OpenAPIHono<{
 }>();
 
 const getPosMenuRoute = createRoute({
+  operationId: "getPosMenu",
   method: "get",
   path: "/workspace/catalog/menu",
   middleware: [

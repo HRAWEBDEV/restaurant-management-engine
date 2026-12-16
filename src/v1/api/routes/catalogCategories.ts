@@ -35,6 +35,7 @@ const catalogCategoriesRoutes = new OpenAPIHono<{
 }>();
 
 const getCategoriesRoute = createRoute({
+  operationId: "getCategories",
   method: "get",
   path: "/workspace/catalog/categories",
   middleware: [
@@ -80,6 +81,7 @@ const getCategoriesRoute = createRoute({
 });
 
 const createCategoryRoute = createRoute({
+  operationId: "createCategory",
   method: "post",
   path: "/workspace/catalog/categories",
   middleware: [
@@ -157,6 +159,7 @@ const createCategoryRoute = createRoute({
 });
 
 const reorderCategoriesRoute = createRoute({
+  operationId: "reorderCategories",
   method: "patch",
   path: "/workspace/catalog/categories/reorder",
   middleware: [
@@ -226,6 +229,7 @@ const reorderCategoriesRoute = createRoute({
 });
 
 const updateCategoryRoute = createRoute({
+  operationId: "updateCategory",
   method: "patch",
   path: "/workspace/catalog/categories/{categoryId}",
   middleware: [
@@ -307,6 +311,7 @@ const updateCategoryRoute = createRoute({
 });
 
 const archiveCategoryRoute = createRoute({
+  operationId: "archiveCategory",
   method: "delete",
   path: "/workspace/catalog/categories/{categoryId}",
   middleware: [

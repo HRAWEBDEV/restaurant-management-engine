@@ -45,6 +45,7 @@ function toAuthUser<
 }
 
 const signUpWithEmailRoute = createRoute({
+  operationId: "signUpWithEmail",
   method: "post",
   path: "/sign-up/email",
   tags: ["auth"],
@@ -133,6 +134,7 @@ const signInWithEmailResponseSchema = z.object({
 });
 
 const signInWithEmailRoute = createRoute({
+  operationId: "signInWithEmail",
   method: "post",
   path: "/sign-in/email",
   tags: ["auth"],
@@ -229,6 +231,7 @@ const signOutResponseSchema = z.object({
 });
 
 const signOutRoute = createRoute({
+  operationId: "signOut",
   method: "post",
   path: "/sign-out",
   tags: ["auth"],
@@ -294,6 +297,7 @@ const changePasswordResponseSchema = z.object({
 });
 
 const changePasswordRoute = createRoute({
+  operationId: "changePassword",
   method: "post",
   path: "/change-password",
   tags: ["auth"],
@@ -409,6 +413,7 @@ const listSessionsResponseSchema = z.object({
 });
 
 const listSessionsRoute = createRoute({
+  operationId: "listSessions",
   method: "get",
   path: "/sessions",
   tags: ["auth"],
@@ -483,6 +488,7 @@ const revokeSessionResponseSchema = z.object({
 });
 
 const revokeSessionRoute = createRoute({
+  operationId: "revokeSession",
   method: "post",
   path: "/sessions/revoke",
   tags: ["auth"],
@@ -601,6 +607,7 @@ const createAccountWithOrganizationResponseSchema = z.object({
 });
 
 const createAccountWithOrganizationRoute = createRoute({
+  operationId: "createAccountWithOrganization",
   method: "post",
   path: "/account",
   tags: ["auth"],

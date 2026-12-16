@@ -28,6 +28,7 @@ const inventoryUnitConversionsRoutes = new OpenAPIHono<{
 }>();
 
 const getConversionsRoute = createRoute({
+  operationId: "getConversions",
   method: "get",
   path: "/workspace/inventory/unit-conversions",
   middleware: [
@@ -73,6 +74,7 @@ const getConversionsRoute = createRoute({
 });
 
 const createConversionRoute = createRoute({
+  operationId: "createConversion",
   method: "post",
   path: "/workspace/inventory/unit-conversions",
   middleware: [
@@ -151,6 +153,7 @@ const createConversionRoute = createRoute({
 });
 
 const addSystemUnitConversionRoute = createRoute({
+  operationId: "addSystemUnitConversion",
   method: "post",
   path: "/workspace/inventory/unit-conversions/system",
   middleware: [
@@ -205,6 +208,7 @@ const addSystemUnitConversionRoute = createRoute({
 });
 
 const deleteConversionRoute = createRoute({
+  operationId: "deleteConversion",
   method: "delete",
   path: "/workspace/inventory/unit-conversions/{conversionId}",
   middleware: [

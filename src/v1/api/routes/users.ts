@@ -45,6 +45,7 @@ const updateUserImageBodySchema = z.object({
 });
 
 const getUserInfoRoute = createRoute({
+  operationId: "getUserInfo",
   method: "get",
   path: "/info",
   tags: ["users"],
@@ -82,6 +83,7 @@ usersRoutes.openapi(getUserInfoRoute, async (c) => {
 });
 
 const updateUserInfoRoute = createRoute({
+  operationId: "updateUserInfo",
   method: "patch",
   path: "/info",
   tags: ["users"],
@@ -151,6 +153,7 @@ usersRoutes.openapi(updateUserInfoRoute, async (c) => {
 });
 
 const updateUserImageRoute = createRoute({
+  operationId: "updateUserImage",
   method: "put",
   path: "/image",
   tags: ["users"],

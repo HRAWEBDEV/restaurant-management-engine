@@ -245,6 +245,7 @@ const tenantHeadersDescription =
 // ---------------------------------------------------------------------------
 
 const listOrdersRoute = createRoute({
+  operationId: "listOrders",
   method: "get",
   path: "/workspace/orders",
   middleware: [
@@ -291,6 +292,7 @@ ordersRoutes.openapi(listOrdersRoute, async (c) => {
 });
 
 const getOrderRoute = createRoute({
+  operationId: "getOrder",
   method: "get",
   path: "/workspace/orders/{orderId}",
   middleware: [
@@ -339,6 +341,7 @@ ordersRoutes.openapi(getOrderRoute, async (c) => {
 // ---------------------------------------------------------------------------
 
 const createOrderRoute = createRoute({
+  operationId: "createOrder",
   method: "post",
   path: "/workspace/orders",
   middleware: [
@@ -385,6 +388,7 @@ ordersRoutes.openapi(createOrderRoute, (c) =>
 );
 
 const placeOrderRoute = createRoute({
+  operationId: "placeOrder",
   method: "post",
   path: "/workspace/orders/{orderId}/place",
   middleware: [
@@ -432,6 +436,7 @@ ordersRoutes.openapi(placeOrderRoute, (c) =>
 );
 
 const cancelOrderRoute = createRoute({
+  operationId: "cancelOrder",
   method: "post",
   path: "/workspace/orders/{orderId}/cancel",
   middleware: [
@@ -479,6 +484,7 @@ ordersRoutes.openapi(cancelOrderRoute, (c) =>
 );
 
 const customerRoute = createRoute({
+  operationId: "updateOrderCustomer",
   method: "post",
   path: "/workspace/orders/{orderId}/customer",
   middleware: [
@@ -505,6 +511,7 @@ const customerRoute = createRoute({
 });
 
 const notesRoute = createRoute({
+  operationId: "updateOrderNotes",
   method: "post",
   path: "/workspace/orders/{orderId}/notes",
   middleware: [
@@ -580,6 +587,7 @@ ordersRoutes.openapi(notesRoute, (c) =>
 // ---------------------------------------------------------------------------
 
 const addItemsRoute = createRoute({
+  operationId: "addItems",
   method: "post",
   path: "/workspace/orders/{orderId}/items",
   middleware: [
@@ -630,6 +638,7 @@ ordersRoutes.openapi(addItemsRoute, (c) =>
 );
 
 const editItemRoute = createRoute({
+  operationId: "editItem",
   method: "patch",
   path: "/workspace/orders/{orderId}/items/{lineItemId}",
   middleware: [
@@ -681,6 +690,7 @@ ordersRoutes.openapi(editItemRoute, (c) =>
 );
 
 const removeItemRoute = createRoute({
+  operationId: "removeItem",
   method: "delete",
   path: "/workspace/orders/{orderId}/items/{lineItemId}",
   middleware: [
@@ -729,6 +739,7 @@ ordersRoutes.openapi(removeItemRoute, (c) =>
 );
 
 const voidItemRoute = createRoute({
+  operationId: "voidItem",
   method: "post",
   path: "/workspace/orders/{orderId}/items/{lineItemId}/void",
   middleware: [
@@ -778,6 +789,7 @@ ordersRoutes.openapi(voidItemRoute, (c) =>
 );
 
 const compItemRoute = createRoute({
+  operationId: "compItem",
   method: "post",
   path: "/workspace/orders/{orderId}/items/{lineItemId}/comp",
   middleware: [
@@ -831,6 +843,7 @@ ordersRoutes.openapi(compItemRoute, (c) =>
 // ---------------------------------------------------------------------------
 
 const createCourseRoute = createRoute({
+  operationId: "createCourse",
   method: "post",
   path: "/workspace/orders/{orderId}/courses",
   middleware: [
@@ -879,6 +892,7 @@ ordersRoutes.openapi(createCourseRoute, (c) =>
 );
 
 const fireCourseRoute = createRoute({
+  operationId: "fireCourse",
   method: "post",
   path: "/workspace/orders/{orderId}/courses/{courseId}/fire",
   middleware: [
@@ -933,6 +947,7 @@ ordersRoutes.openapi(fireCourseRoute, (c) =>
 // ---------------------------------------------------------------------------
 
 const addDiscountRoute = createRoute({
+  operationId: "addDiscount",
   method: "post",
   path: "/workspace/orders/{orderId}/discounts",
   middleware: [
@@ -988,6 +1003,7 @@ ordersRoutes.openapi(addDiscountRoute, (c) =>
 // ---------------------------------------------------------------------------
 
 const createCheckRoute = createRoute({
+  operationId: "createCheck",
   method: "post",
   path: "/workspace/orders/{orderId}/checks",
   middleware: [
@@ -1036,6 +1052,7 @@ ordersRoutes.openapi(createCheckRoute, (c) =>
 );
 
 const splitCheckRoute = createRoute({
+  operationId: "splitCheck",
   method: "post",
   path: "/workspace/orders/{orderId}/checks/{checkId}/split",
   middleware: [
@@ -1086,6 +1103,7 @@ ordersRoutes.openapi(splitCheckRoute, (c) =>
 );
 
 const mergeCheckRoute = createRoute({
+  operationId: "mergeCheck",
   method: "post",
   path: "/workspace/orders/{orderId}/checks/{checkId}/merge",
   middleware: [
@@ -1135,6 +1153,7 @@ ordersRoutes.openapi(mergeCheckRoute, (c) =>
 );
 
 const transferItemRoute = createRoute({
+  operationId: "transferItem",
   method: "post",
   path: "/workspace/orders/{orderId}/items/{lineItemId}/transfer",
   middleware: [

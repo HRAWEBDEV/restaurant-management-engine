@@ -33,6 +33,7 @@ const getRecipesQuerySchema = z.object({
 });
 
 const getRecipesRoute = createRoute({
+  operationId: "getRecipes",
   method: "get",
   path: "/workspace/inventory/recipes",
   middleware: [
@@ -79,6 +80,7 @@ const getRecipesRoute = createRoute({
 });
 
 const createRecipeRoute = createRoute({
+  operationId: "createRecipe",
   method: "post",
   path: "/workspace/inventory/recipes",
   middleware: [
@@ -158,6 +160,7 @@ const createRecipeRoute = createRoute({
 });
 
 const getRecipeRoute = createRoute({
+  operationId: "getRecipe",
   method: "get",
   path: "/workspace/inventory/recipes/{recipeId}",
   middleware: [
@@ -226,6 +229,7 @@ const getRecipeRoute = createRoute({
 });
 
 const updateRecipeRoute = createRoute({
+  operationId: "updateRecipe",
   method: "patch",
   path: "/workspace/inventory/recipes/{recipeId}",
   middleware: [

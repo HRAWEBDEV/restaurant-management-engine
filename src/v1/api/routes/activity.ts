@@ -33,6 +33,7 @@ const getActivityQuerySchema = z.object({
 });
 
 const getActivityRoute = createRoute({
+  operationId: "getActivity",
   method: "get",
   path: "/workspace/activity",
   middleware: [

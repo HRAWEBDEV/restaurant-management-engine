@@ -26,6 +26,7 @@ const publicOrderSchema = z.object({
 });
 
 const getOrderStatusRoute = createRoute({
+  operationId: "getOrderStatus",
   method: "get",
   path: "/workspace/orders/public/{token}",
   tags: ["orders"],

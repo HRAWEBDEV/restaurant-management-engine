@@ -24,6 +24,7 @@ const inventoryModifierLinksRoutes = new OpenAPIHono<{
 }>();
 
 const replaceModifierLinksRoute = createRoute({
+  operationId: "replaceModifierLinks",
   method: "put",
   path: "/workspace/inventory/modifiers/{modifierId}/ingredients",
   middleware: [

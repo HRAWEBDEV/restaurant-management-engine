@@ -29,6 +29,7 @@ const inventoryIngredientsRoutes = new OpenAPIHono<{
 }>();
 
 const getIngredientsRoute = createRoute({
+  operationId: "getIngredients",
   method: "get",
   path: "/workspace/inventory/ingredients",
   middleware: [
@@ -74,6 +75,7 @@ const getIngredientsRoute = createRoute({
 });
 
 const createIngredientRoute = createRoute({
+  operationId: "createIngredient",
   method: "post",
   path: "/workspace/inventory/ingredients",
   middleware: [
@@ -152,6 +154,7 @@ const createIngredientRoute = createRoute({
 });
 
 const updateIngredientRoute = createRoute({
+  operationId: "updateIngredient",
   method: "patch",
   path: "/workspace/inventory/ingredients/{ingredientId}",
   middleware: [
@@ -234,6 +237,7 @@ const updateIngredientRoute = createRoute({
 });
 
 const deleteIngredientRoute = createRoute({
+  operationId: "deleteIngredient",
   method: "delete",
   path: "/workspace/inventory/ingredients/{ingredientId}",
   middleware: [

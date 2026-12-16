@@ -49,6 +49,7 @@ const invitationsStatusQuerySchema = z.object({
  * document.
  */
 const getMyInvitationsRoute = createRoute({
+  operationId: "getMyInvitations",
   method: "get",
   path: "/invitations",
   tags: ["invitations"],
@@ -79,6 +80,7 @@ const getMyInvitationsRoute = createRoute({
 });
 
 const getOrganizationInvitationsRoute = createRoute({
+  operationId: "getOrganizationInvitations",
   method: "get",
   path: "/organization/invitations",
   middleware: [
@@ -125,6 +127,7 @@ const getOrganizationInvitationsRoute = createRoute({
 });
 
 const sendInviteRoute = createRoute({
+  operationId: "sendInvite",
   method: "post",
   path: "/organization/invitations",
   middleware: [
@@ -195,6 +198,7 @@ const sendInviteRoute = createRoute({
 });
 
 const revokeInviteRoute = createRoute({
+  operationId: "revokeInvite",
   method: "post",
   path: "/organization/invitations/{invitationId}/revoke",
   middleware: [
@@ -269,6 +273,7 @@ const revokeInviteRoute = createRoute({
 });
 
 const acceptInviteRoute = createRoute({
+  operationId: "acceptInvite",
   method: "post",
   path: "/organizations/{organizationId}/invitations/{invitationId}/accept",
   tags: ["invitations"],
@@ -336,6 +341,7 @@ const acceptInviteRoute = createRoute({
 });
 
 const declineInviteRoute = createRoute({
+  operationId: "declineInvite",
   method: "post",
   path: "/organizations/{organizationId}/invitations/{invitationId}/decline",
   tags: ["invitations"],
