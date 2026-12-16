@@ -179,6 +179,63 @@ describe("POST /workspaces", () => {
     });
   });
 
+  it("creates a workspace with money-time settings and reports invalid values as 400", async () => {
+    const { cookie } = await signUp();
+    const { organization } = await createOrganization(cookie);
+    const name = `Branch ${nanoid(8)}`;
+
+    const response = await app.request("/api/v1/workspaces", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        name,
+        currency: "EUR",
+        timezone: "Europe/Berlin",
+        businessDayBoundary: "05:00",
+      }),
+    });
+
+    expect(response.status).toBe(201);
+    const body = await jsonBody<{
+      workspace: {
+        id: string;
+        currency: string;
+        timezone: string;
+        businessDayBoundary: string;
+        minorUnits: number;
+      };
+    }>(response);
+    expect(body.workspace).toMatchObject({
+      currency: "EUR",
+      timezone: "Europe/Berlin",
+      businessDayBoundary: "05:00",
+      minorUnits: 2,
+    });
+
+    const [row] = await testDb
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, body.workspace.id));
+    expect(row).toMatchObject({
+      currency: "EUR",
+      timezone: "Europe/Berlin",
+      businessDayBoundary: "05:00",
+    });
+
+    const invalid = await app.request("/api/v1/workspaces", {
+      method: "POST",
+      headers: { ...jsonHeaders(), cookie },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        name: `Bad ${nanoid(8)}`,
+        businessDayBoundary: "24:00",
+      }),
+    });
+
+    expect(invalid.status).toBe(400);
+  });
+
   it("reports an organization outside the caller's memberships as 404", async () => {
     const userA = await signUp();
     const userB = await signUp();

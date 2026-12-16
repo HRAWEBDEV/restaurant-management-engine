@@ -57,13 +57,21 @@ describe("scenario: onboarding a restaurant", () => {
     expect(docBody.security).toContainEqual({ workspaceHeader: [] });
 
     // Sign up on the website: one call creates user + organization + default
-    // workspace and sets the session cookies.
+    // workspace (with the group's money-time settings) and sets the cookies.
     const owner = await createAccountOwner({
       organizationName: "Nonna Verde",
       workspaceName: "Downtown",
+      workspaceSettings: {
+        currency: "EUR",
+        timezone: "Europe/Berlin",
+        businessDayBoundary: "05:00",
+      },
     });
     expect(owner.workspace.organizationId).toBe(owner.organization.id);
     expect(owner.organization.slug).toBeTruthy();
+    expect(owner.workspace.currency).toBe("EUR");
+    expect(owner.workspace.timezone).toBe("Europe/Berlin");
+    expect(owner.workspace.businessDayBoundary).toBe("05:00");
 
     // The signed-in owner reviews what each role can do before inviting.
     const permissions = await app.request("/api/v1/permissions", {
@@ -143,12 +151,23 @@ describe("scenario: onboarding a restaurant", () => {
     const second = await createOrganizationAccount(owner.cookie);
     expect(second.workspace.organizationId).toBe(second.organization.id);
 
-    // ...and a branch workspace in the original one.
+    // ...and a branch workspace in the original one, created with the same
+    // money-time settings so it serves the local menu from day one.
     const branch = await createWorkspace(
       owner.cookie,
       owner.organization.id,
       "Harbor Side",
+      {
+        currency: "EUR",
+        timezone: "Europe/Berlin",
+        businessDayBoundary: "05:00",
+      },
     );
+    expect(branch.workspace).toMatchObject({
+      currency: "EUR",
+      timezone: "Europe/Berlin",
+      businessDayBoundary: "05:00",
+    });
 
     const workspaceList = await app.request("/api/v1/workspaces", {
       headers: { cookie: owner.cookie },
@@ -173,14 +192,13 @@ describe("scenario: onboarding a restaurant", () => {
     }>(workspaceRead);
     expect(workspaceBody.workspaceMembership?.role).toBe("admin");
 
-    // The branch gets its money-time settings for the local menu.
+    // The branch's day starts an hour earlier, so the owner tweaks the
+    // boundary after opening it.
     const configured = await app.request(`/api/v1/workspaces/${branch.workspace.id}`, {
       method: "PATCH",
       headers: { ...jsonHeaders(), cookie: owner.cookie },
       body: JSON.stringify({
-        currency: "EUR",
-        timezone: "Europe/Berlin",
-        businessDayBoundary: "05:00",
+        businessDayBoundary: "04:00",
       }),
     });
     expect(configured.status).toBe(200);
@@ -190,7 +208,7 @@ describe("scenario: onboarding a restaurant", () => {
     expect(configuredBody.workspace).toMatchObject({
       currency: "EUR",
       timezone: "Europe/Berlin",
-      businessDayBoundary: "05:00",
+      businessDayBoundary: "04:00",
     });
 
     // The owner checks their profile...

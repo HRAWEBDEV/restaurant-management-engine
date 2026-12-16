@@ -4,7 +4,12 @@ import { selectOrganizationSchema } from "../db/schemas/organizations";
 import { selectWorkspaceSchema } from "../db/schemas/workspaces";
 import { InternalError } from "../utils/InternalError";
 import { OrganizationsService } from "./organizationsService";
-import { WorkspacesService } from "./workspacesService";
+import {
+  workspaceBusinessDayBoundaryFieldSchema,
+  workspaceCurrencyFieldSchema,
+  workspaceTimezoneFieldSchema,
+  WorkspacesService,
+} from "./workspacesService";
 
 const createAccountOrganizationSchema = z.object({
   name: z.string().min(1).max(100),
@@ -15,6 +20,11 @@ const createAccountOrganizationSchema = z.object({
 const createAccountWorkspaceSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().nullable().optional(),
+  // The default workspace's money-time settings; omitted fields fall back to
+  // the column defaults (USD / UTC / 00:00).
+  currency: workspaceCurrencyFieldSchema.optional(),
+  timezone: workspaceTimezoneFieldSchema.optional(),
+  businessDayBoundary: workspaceBusinessDayBoundaryFieldSchema.optional(),
 });
 
 type CreateAccountOrganization = z.infer<typeof createAccountOrganizationSchema>;
@@ -50,7 +60,9 @@ class AccountsService {
    * included) and a default workspace inside it (the user becomes a workspace
    * admin, membership and audit row included).
    *
-   * The workspace name defaults to the organization name. Returns the created
+   * The workspace name defaults to the organization name. The optional
+   * money-time settings (currency, timezone, business-day boundary) are
+   * written onto the default workspace at create time. Returns the created
    * organization and workspace.
    */
   async create(props: CreateAccountProps): Promise<CreateAccountResponse> {
@@ -68,6 +80,9 @@ class AccountsService {
       userId: props.userId,
       name: props.workspace?.name ?? props.organization.name,
       description: props.workspace?.description,
+      currency: props.workspace?.currency,
+      timezone: props.workspace?.timezone,
+      businessDayBoundary: props.workspace?.businessDayBoundary,
     });
 
     if (!workspace) {

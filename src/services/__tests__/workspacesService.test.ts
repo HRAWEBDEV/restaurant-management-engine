@@ -55,6 +55,48 @@ describe("WorkspacesService.createWorkspace", () => {
     });
   });
 
+  it("creates the workspace with explicit money-time settings", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+
+    const { workspace } = await workspacesService.createWorkspace({
+      organizationId: organization.id,
+      userId: owner.id,
+      name: "Branch",
+      currency: "EUR",
+      timezone: "Europe/Berlin",
+      businessDayBoundary: "05:00",
+    });
+
+    if (!workspace) {
+      throw new Error("workspace was not created");
+    }
+
+    expect(workspace.currency).toBe("EUR");
+    expect(workspace.timezone).toBe("Europe/Berlin");
+    expect(workspace.businessDayBoundary).toBe("05:00");
+    expect(workspace.minorUnits).toBe(2);
+  });
+
+  it("falls back to the column defaults when no money-time settings are given", async () => {
+    const owner = await createTestUser(testDb);
+    const { organization } = await createTestOrganization(testDb, owner.id);
+
+    const { workspace } = await workspacesService.createWorkspace({
+      organizationId: organization.id,
+      userId: owner.id,
+      name: "Default Settings",
+    });
+
+    if (!workspace) {
+      throw new Error("workspace was not created");
+    }
+
+    expect(workspace.currency).toBe("USD");
+    expect(workspace.timezone).toBe("UTC");
+    expect(workspace.businessDayBoundary).toBe("00:00");
+  });
+
   it("returns null when the caller is not an organization member", async () => {
     const owner = await createTestUser(testDb);
     const outsider = await createTestUser(testDb);

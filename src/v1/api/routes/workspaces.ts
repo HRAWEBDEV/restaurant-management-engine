@@ -79,7 +79,7 @@ const createWorkspaceRoute = createRoute({
   summary:
     "Create a workspace in an organization the signed in user is a member of",
   description:
-    "Creates a workspace inside the given organization with a server-generated slug and adds the creator as its workspace admin with a workspace.membership row and a workspace.created audit row. Requests outside the caller's organization memberships are reported as not found; callers whose organization role does not grant workspace:create are rejected as forbidden.",
+    "Creates a workspace inside the given organization with a server-generated slug and adds the creator as its workspace admin with a workspace.membership row and a workspace.created audit row. The optional money-time settings (currency, timezone, business-day boundary) are written at create time; omitted fields fall back to the column defaults (USD / UTC / 00:00). Requests outside the caller's organization memberships are reported as not found; callers whose organization role does not grant workspace:create are rejected as forbidden.",
   request: {
     body: {
       required: true,
@@ -580,6 +580,9 @@ workspacesRoutes.openapi(createWorkspaceRoute, async (c) => {
     organizationId: body.organizationId,
     name: body.name,
     description: body.description,
+    currency: body.currency,
+    timezone: body.timezone,
+    businessDayBoundary: body.businessDayBoundary,
     userId: user.id,
   });
 

@@ -107,15 +107,31 @@ type OwnerAccount = {
   credentials: Credentials;
   cookie: string;
   organization: { id: string; name: string; slug: string };
-  workspace: { id: string; name: string; organizationId: string };
+  workspace: {
+    id: string;
+    name: string;
+    organizationId: string;
+    currency: string;
+    timezone: string;
+    businessDayBoundary: string;
+  };
 };
 
 /**
  * The public onboarding flow: one call signs the owner up and creates the
  * organization with its default workspace, returning the session cookies.
+ * Optional money-time settings are written onto the default workspace.
  */
 async function createAccountOwner(
-  props: { organizationName?: string; workspaceName?: string } = {},
+  props: {
+    organizationName?: string;
+    workspaceName?: string;
+    workspaceSettings?: {
+      currency?: string;
+      timezone?: string;
+      businessDayBoundary?: string;
+    };
+  } = {},
 ): Promise<OwnerAccount> {
   const credentials = signUpCredentials();
   const organizationName = props.organizationName ?? `Acme ${uniqueId()}`;
@@ -125,7 +141,14 @@ async function createAccountOwner(
     body: JSON.stringify({
       user: credentials,
       organization: { name: organizationName },
-      ...(props.workspaceName ? { workspace: { name: props.workspaceName } } : {}),
+      ...(props.workspaceName || props.workspaceSettings
+        ? {
+            workspace: {
+              ...(props.workspaceName ? { name: props.workspaceName } : {}),
+              ...props.workspaceSettings,
+            },
+          }
+        : {}),
     }),
   });
   if (response.status !== 201) {
@@ -134,7 +157,14 @@ async function createAccountOwner(
   const body = await jsonBody<{
     user: { id: string };
     organization: { id: string; name: string; slug: string };
-    workspace: { id: string; name: string; organizationId: string };
+    workspace: {
+      id: string;
+      name: string;
+      organizationId: string;
+      currency: string;
+      timezone: string;
+      businessDayBoundary: string;
+    };
   }>(response);
   return {
     user: body.user,
@@ -168,21 +198,37 @@ async function createOrganizationAccount(cookie: string) {
   }>(response);
 }
 
-/** Creates a workspace through the api; the creator becomes workspace admin. */
+/**
+ * Creates a workspace through the api; the creator becomes workspace admin.
+ * Optional money-time settings are written at create time.
+ */
 async function createWorkspace(
   cookie: string,
   organizationId: string,
   name: string,
+  settings?: {
+    currency?: string;
+    timezone?: string;
+    businessDayBoundary?: string;
+  },
 ) {
   const response = await app.request("/api/v1/workspaces", {
     method: "POST",
     headers: { ...jsonHeaders(), cookie },
-    body: JSON.stringify({ organizationId, name }),
+    body: JSON.stringify({ organizationId, name, ...settings }),
   });
   if (response.status !== 201) {
     throw new Error(`workspace creation failed with status ${response.status}`);
   }
-  return jsonBody<{ workspace: { id: string; slug: string } }>(response);
+  return jsonBody<{
+    workspace: {
+      id: string;
+      slug: string;
+      currency: string;
+      timezone: string;
+      businessDayBoundary: string;
+    };
+  }>(response);
 }
 
 function pngFile(name = "image.png") {

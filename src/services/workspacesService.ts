@@ -98,24 +98,6 @@ type GetWorkspaceWithMembershipResponse = z.infer<
   typeof getWorkspaceWithMembershipResponseSchema
 >;
 
-const createWorkspaceSchema = z.object({
-  organizationId: z.uuid(),
-  name: z.string().min(1).max(100),
-  description: z.string().nullable().optional(),
-});
-
-type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
-
-type CreateWorkspaceProps = CreateWorkspaceInput & {
-  userId: string;
-};
-
-const createWorkspaceResponseSchema = z.object({
-  workspace: workspaceWithMinorUnitsSchema.nullable(),
-});
-
-type CreateWorkspaceResponse = z.infer<typeof createWorkspaceResponseSchema>;
-
 /**
  * Whether Intl accepts the value as a time zone — the practical test for an
  * IANA name (the runtime ships full tz data, so links and aliases resolve
@@ -130,30 +112,58 @@ function isSupportedTimezone(value: string) {
   }
 }
 
+// The money-time settings, shared by the create and update shapes so both
+// entry points validate identically. All optional: omitted fields fall back
+// to the column defaults (USD / UTC / 00:00) on create and keep the current
+// value on update.
+const workspaceCurrencyFieldSchema = z
+  .string()
+  .regex(/^[A-Z]{3}$/, "currency must be a 3-letter ISO-4217 code")
+  .openapi({ example: "EUR" });
+
+const workspaceTimezoneFieldSchema = z
+  .string()
+  .refine(
+    isSupportedTimezone,
+    "timezone must be a valid IANA time zone name",
+  )
+  .openapi({ example: "America/New_York" });
+
+const workspaceBusinessDayBoundaryFieldSchema = z
+  .string()
+  .regex(
+    /^([01]\d|2[0-3]):[0-5]\d$/,
+    "business day boundary must be HH:MM (00:00 to 23:59)",
+  )
+  .openapi({ example: "04:00" });
+
+const createWorkspaceSchema = z.object({
+  organizationId: z.uuid(),
+  name: z.string().min(1).max(100),
+  description: z.string().nullable().optional(),
+  currency: workspaceCurrencyFieldSchema.optional(),
+  timezone: workspaceTimezoneFieldSchema.optional(),
+  businessDayBoundary: workspaceBusinessDayBoundaryFieldSchema.optional(),
+});
+
+type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
+
+type CreateWorkspaceProps = CreateWorkspaceInput & {
+  userId: string;
+};
+
+const createWorkspaceResponseSchema = z.object({
+  workspace: workspaceWithMinorUnitsSchema.nullable(),
+});
+
+type CreateWorkspaceResponse = z.infer<typeof createWorkspaceResponseSchema>;
+
 const updateWorkspaceSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   description: z.string().nullable().optional(),
-  currency: z
-    .string()
-    .regex(/^[A-Z]{3}$/, "currency must be a 3-letter ISO-4217 code")
-    .openapi({ example: "EUR" })
-    .optional(),
-  timezone: z
-    .string()
-    .refine(
-      isSupportedTimezone,
-      "timezone must be a valid IANA time zone name",
-    )
-    .openapi({ example: "America/New_York" })
-    .optional(),
-  businessDayBoundary: z
-    .string()
-    .regex(
-      /^([01]\d|2[0-3]):[0-5]\d$/,
-      "business day boundary must be HH:MM (00:00 to 23:59)",
-    )
-    .openapi({ example: "04:00" })
-    .optional(),
+  currency: workspaceCurrencyFieldSchema.optional(),
+  timezone: workspaceTimezoneFieldSchema.optional(),
+  businessDayBoundary: workspaceBusinessDayBoundaryFieldSchema.optional(),
 });
 
 type UpdateWorkspaceInput = z.infer<typeof updateWorkspaceSchema>;
@@ -282,6 +292,10 @@ class WorkspacesService {
    * route layer; this method only requires an organization membership for the
    * caller, which also supplies the `organizationMemberId`.
    *
+   * The optional money-time settings (currency, timezone, business-day
+   * boundary) are written at create time; omitted fields fall back to the
+   * column defaults (USD / UTC / 00:00).
+   *
    * Slugs are server-generated (`slugify` + random suffix) and retried when a
    * concurrent create claims the same value. The creator is also added as a
    * workspace member with the `admin` role so they appear in member lists. A
@@ -327,6 +341,11 @@ class WorkspacesService {
               name: props.name,
               slug,
               description: props.description ?? null,
+              // Undefined fields are skipped by the insert, so the column
+              // defaults (USD / UTC / 00:00) apply when a setting is omitted.
+              currency: props.currency,
+              timezone: props.timezone,
+              businessDayBoundary: props.businessDayBoundary,
               createdBy: props.userId,
             })
             .returning();
@@ -524,5 +543,8 @@ export {
   createWorkspaceResponseSchema,
   updateWorkspaceSchema,
   updateWorkspaceResponseSchema,
+  workspaceCurrencyFieldSchema,
+  workspaceTimezoneFieldSchema,
+  workspaceBusinessDayBoundaryFieldSchema,
   WorkspacesService,
 };

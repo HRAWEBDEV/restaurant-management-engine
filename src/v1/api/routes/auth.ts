@@ -8,6 +8,11 @@ import {
 } from "../../../../auth-schema";
 import { createAccountResponseSchema } from "../../../services/accountsService";
 import {
+  workspaceBusinessDayBoundaryFieldSchema,
+  workspaceCurrencyFieldSchema,
+  workspaceTimezoneFieldSchema,
+} from "../../../services/workspacesService";
+import {
   createErrorResponse,
   errorResponseSchema,
 } from "../../utils/apiErrorResponse";
@@ -583,6 +588,9 @@ const createAccountWithOrganizationSchema = z.object({
     .object({
       name: z.string().min(1).max(100).optional(),
       description: z.string().nullable().optional(),
+      currency: workspaceCurrencyFieldSchema.optional(),
+      timezone: workspaceTimezoneFieldSchema.optional(),
+      businessDayBoundary: workspaceBusinessDayBoundaryFieldSchema.optional(),
     })
     .optional(),
 });
