@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.4.0...restaurant-manager-api-v0.5.0) (2026-12-16)
+
+
+### Features
+
+* **api:** collect tenant headers in the swagger ui authorize dialog ([ae8680a](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/ae8680aacf36957a72c41e1ea611436fea654943))
+* **api:** persist swagger ui authorize values across reloads ([0649ef6](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/0649ef636b8629471d7e87203c6f883f7c7f794c))
+* **inventory:** add system unit conversion seed data and bulk-add route ([fb8a6d6](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/fb8a6d6829804908fbdde496c92b9351c8d3a3a3))
+* **kitchen:** add kitchen tickets with the KDS queue flow ([df77b18](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/df77b1851988eb1c9ffcf45d91c31f0d341bc183))
+* **workspaces:** set money-time settings at workspace creation ([7881cc0](https://github.com/HRAWEBDEV/restaurant-management-engine/commit/7881cc0ef980b2b916c48b5f1ed26c2cf8864235))
+
 ## [0.4.0](https://github.com/HRAWEBDEV/restaurant-management-engine/compare/restaurant-manager-api-v0.3.0...restaurant-manager-api-v0.4.0) (2026-12-12)
 
 
