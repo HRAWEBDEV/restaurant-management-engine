@@ -228,6 +228,10 @@ describe("menu items tenancy and permissions", () => {
       headers: memberHeaders,
       body: JSON.stringify({}),
     });
+    const imageDelete = await app.request(
+      `${BASE}/${item.item.id}/image`,
+      { method: "DELETE", headers: memberHeaders },
+    );
 
     expect(list.status).toBe(403);
     expect(create.status).toBe(403);
@@ -235,6 +239,7 @@ describe("menu items tenancy and permissions", () => {
     expect(update.status).toBe(403);
     expect(archive.status).toBe(403);
     expect(soldOut.status).toBe(403);
+    expect(imageDelete.status).toBe(403);
   });
 });
 
@@ -683,6 +688,123 @@ describe("PUT /workspace/catalog/items/{itemId}/image", () => {
         method: "PUT",
         headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
         body: form,
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("DELETE /workspace/catalog/items/{itemId}/image", () => {
+  // Image files saved by the upload step, cleaned up after each test in case
+  // the delete under test fails to remove them.
+  const savedImagePaths: string[] = [];
+
+  afterEach(async () => {
+    for (const storedPath of savedImagePaths.splice(0)) {
+      await rm(`static/${storedPath}`, { force: true });
+    }
+  });
+
+  it("clears the image, removes the stored file, and writes the audit diff", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const item = await createItem(cookie, organization.id, workspace.id, {
+      name: "Bruschetta",
+    });
+    const headers = {
+      cookie,
+      ...tenantHeaders(organization.id, workspace.id),
+    };
+
+    const form = new FormData();
+    form.append(
+      "image",
+      new File(
+        [
+          Uint8Array.from([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00,
+            0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89,
+            0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63,
+            0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+            0x82,
+          ]),
+        ],
+        "bruschetta.png",
+        { type: "image/png" },
+      ),
+    );
+    const upload = await app.request(`${BASE}/${item.item.id}/image`, {
+      method: "PUT",
+      headers,
+      body: form,
+    });
+    expect(upload.status).toBe(200);
+    const uploadBody = await jsonBody<{ item: { image: string } }>(upload);
+    savedImagePaths.push(uploadBody.item.image);
+
+    const response = await app.request(`${BASE}/${item.item.id}/image`, {
+      method: "DELETE",
+      headers,
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      item: { image: string | null };
+      previousImage: string | null;
+    }>(response);
+    expect(body.item.image).toBeNull();
+    expect(body.previousImage).toBe(uploadBody.item.image);
+
+    expect(await Bun.file(`static/${uploadBody.item.image}`).exists()).toBe(
+      false,
+    );
+
+    const [row] = await testDb
+      .select()
+      .from(menuItems)
+      .where(eq(menuItems.id, item.item.id));
+    expect(row?.image).toBeNull();
+  });
+
+  it("returns the row unchanged when the item has no image", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const item = await createItem(cookie, organization.id, workspace.id, {
+      name: "Bruschetta",
+    });
+
+    const response = await app.request(`${BASE}/${item.item.id}/image`, {
+      method: "DELETE",
+      headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      item: { image: string | null };
+      previousImage: string | null;
+    }>(response);
+    expect(body.item.image).toBeNull();
+    expect(body.previousImage).toBeNull();
+
+    const [row] = await testDb
+      .select()
+      .from(menuItems)
+      .where(eq(menuItems.id, item.item.id));
+    expect(row?.image).toBeNull();
+  });
+
+  it("404s an unknown item id", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+
+    const response = await app.request(
+      `${BASE}/44444444-4444-4444-8444-444444444444/image`,
+      {
+        method: "DELETE",
+        headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
       },
     );
 

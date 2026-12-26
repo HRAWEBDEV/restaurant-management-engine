@@ -402,6 +402,63 @@ const updateMenuItemImageRoute = createRoute({
   },
 });
 
+const deleteMenuItemImageRoute = createRoute({
+  operationId: "deleteMenuItemImage",
+  method: "delete",
+  path: "/workspace/catalog/items/{itemId}/image",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "catalog:item:update",
+    }),
+  ],
+  tags: ["catalog"],
+  summary: "Delete a menu item's image in the active workspace",
+  description:
+    "Clears the item's image (image = null), deletes the stored file, and returns the removed path. Deleting an item without an image returns the current row without writing an audit row or touching a file. The workspace is addressed by the x-workspace-id header. Requires catalog:item:update; a menu_item.updated audit row (diff over image) and a catalog.item.updated event are written on the same transaction. An item of another workspace is indistinguishable from a missing one and reported as not found.",
+  request: {
+    headers: tenantHeadersSchema,
+    params: z.object({
+      itemId: z.uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Menu item image deleted (or already absent)",
+      content: {
+        "application/json": {
+          schema: updateMenuItemImageResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant catalog:item:update",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "No item with that id in the x-workspace-id workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 const archiveMenuItemRoute = createRoute({
   operationId: "archiveMenuItem",
   method: "delete",
@@ -722,6 +779,47 @@ menuItemsRoutes.openapi(updateMenuItemImageRoute, async (c) => {
   }
 
   return c.json({ item, previousImage }, StatusCodes.OK);
+});
+
+menuItemsRoutes.openapi(deleteMenuItemImageRoute, async (c) => {
+  const { itemId } = c.req.valid("param");
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  // One instance per request: item images are stored per workspace, so the
+  // workspace id is part of the sub path. The header id is UUID-validated by
+  // the tenant middleware before it reaches here.
+  const itemImageStorage = new AssetStorage({
+    subPath: `workspaces/${workspaceId}/items`,
+    fileTypes: [...MENU_ITEM_IMAGE_FILE_TYPES],
+    maxSize: MENU_ITEM_IMAGE_MAX_SIZE,
+  });
+
+  const result = await new MenuItemsService(db).deleteMenuItemImage({
+    id: itemId,
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  if (!result.item) {
+    throw new NotFoundError("menu item not found in this workspace");
+  }
+
+  // The image is cleared; a failed removal of the file must not fail the
+  // request, it is only logged.
+  if (result.previousImage) {
+    try {
+      await itemImageStorage.remove(result.previousImage);
+    } catch (error) {
+      logger.error(
+        { err: toError(error) },
+        "failed to remove deleted menu item image",
+      );
+    }
+  }
+
+  return c.json(result, StatusCodes.OK);
 });
 
 menuItemsRoutes.openapi(archiveMenuItemRoute, async (c) => {

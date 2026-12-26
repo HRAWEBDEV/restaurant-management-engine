@@ -562,6 +562,89 @@ describe("MenuItemsService.updateMenuItemImage", () => {
   });
 });
 
+describe("MenuItemsService.deleteMenuItemImage", () => {
+  it("clears the image, returns the previous path, and writes the audit diff", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const item = await createItem({
+      workspaceId: workspace.id,
+      userId: owner.id,
+      name: "Bruschetta",
+    });
+
+    await menuItemsService.updateMenuItemImage({
+      id: item.id,
+      workspaceId: workspace.id,
+      image: "workspaces/x/items/photo.png",
+      userId: owner.id,
+    });
+
+    const result = await menuItemsService.deleteMenuItemImage({
+      id: item.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+
+    expect(result.item?.image).toBeNull();
+    expect(result.previousImage).toBe("workspaces/x/items/photo.png");
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(
+        and(
+          eq(activityLogs.entityId, item.id),
+          eq(activityLogs.action, "updated"),
+        ),
+      )
+      .orderBy(activityLogs.id);
+    // The image set wrote one "updated" row; the deletion writes the second.
+    expect(logs).toHaveLength(2);
+    expect(logs[1]?.changes).toMatchObject({
+      image: { from: "workspaces/x/items/photo.png", to: null },
+    });
+  });
+
+  it("is idempotent: clearing an image-less item writes no audit row", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const item = await createItem({
+      workspaceId: workspace.id,
+      userId: owner.id,
+      name: "Bruschetta",
+    });
+
+    const result = await menuItemsService.deleteMenuItemImage({
+      id: item.id,
+      workspaceId: workspace.id,
+      userId: owner.id,
+    });
+
+    expect(result.item?.image).toBeNull();
+    expect(result.previousImage).toBeNull();
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.entityId, item.id))
+      .orderBy(activityLogs.id);
+    // created only — the image deletion was a no-op.
+    expect(logs.map((log) => log.action)).toEqual(["created"]);
+  });
+
+  it("returns a null item for another workspace's item", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const other = await createWorkspace();
+
+    const result = await menuItemsService.deleteMenuItemImage({
+      id: "00000000-0000-4000-8000-0000000000aa",
+      workspaceId: other.workspace.id,
+      userId: owner.id,
+    });
+
+    expect(result.item).toBeNull();
+    expect(result.previousImage).toBeNull();
+  });
+});
+
 describe("MenuItemsService.archiveMenuItem", () => {
   it("archives instead of deleting and is idempotent", async () => {
     const { owner, workspace } = await createWorkspace();

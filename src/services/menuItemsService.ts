@@ -80,6 +80,12 @@ type UpdateMenuItemImageProps = {
   userId: string;
 };
 
+type DeleteMenuItemImageProps = {
+  id: string;
+  workspaceId: string;
+  userId: string;
+};
+
 const setSoldOutSchema = z.object({
   // Null/omitted: sold out until manually restocked; a timestamp: auto-expiry
   // (the item is orderable again once the moment passes).
@@ -501,6 +507,83 @@ class MenuItemsService {
   }
 
   /**
+   * Clears an item's image (`image = null`), returning the previous path so
+   * the caller can remove the stored file. A `menu_item.updated` activity row
+   * (diff over `image`) and a notification-only event row are written on the
+   * same transaction; clearing an image-less item returns the current row
+   * without writing an audit row.
+   *
+   * Returns a null item when the item does not exist in this workspace.
+   */
+  async deleteMenuItemImage(
+    props: DeleteMenuItemImageProps,
+  ): Promise<UpdateMenuItemImageResponse> {
+    const { item: existing } = await this.getMenuItemById({
+      id: props.id,
+      workspaceId: props.workspaceId,
+    });
+
+    if (!existing) {
+      return { item: null, previousImage: null };
+    }
+
+    if (existing.image === null) {
+      return { item: existing, previousImage: null };
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { item: null, previousImage: null };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+
+    const { item, event } = await this.db.transaction(async (tx) => {
+      const [item] = await tx
+        .update(menuItems)
+        .set({ image: null })
+        .where(
+          and(
+            eq(menuItems.id, props.id),
+            eq(menuItems.workspaceId, props.workspaceId),
+          ),
+        )
+        .returning();
+
+      if (!item) {
+        throw new InternalError("menu item image deletion returned no row");
+      }
+
+      await new ActivityLogger(tx).recordChange(menuItemActivity, {
+        organizationId,
+        workspaceId: props.workspaceId,
+        actor: { userId: props.userId, label: actorLabel },
+        action: "updated",
+        entityId: item.id,
+        before: existing,
+        after: item,
+      });
+
+      const event = await new EventLogger(tx).record({
+        organizationId,
+        workspaceId: props.workspaceId,
+        type: "catalog.item.updated",
+        payload: { itemId: item.id },
+        actorUserId: props.userId,
+      });
+
+      return { item, event };
+    });
+
+    dispatchDomainEvent(event);
+
+    return { item, previousImage: existing.image };
+  }
+
+  /**
    * Archives an item (`is_active = false`) instead of deleting it, so rows
    * stay referenceable by future orders. Archiving an already archived item
    * returns the current row without writing an audit row. A
@@ -836,6 +919,7 @@ export type {
   UpdateMenuItemResponse,
   UpdateMenuItemImageProps,
   UpdateMenuItemImageResponse,
+  DeleteMenuItemImageProps,
   SetSoldOutInput,
   SetSoldOutProps,
 };
