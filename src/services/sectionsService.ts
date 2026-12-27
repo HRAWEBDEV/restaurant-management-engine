@@ -1,7 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { and, asc, eq, max } from "drizzle-orm";
 import type { DBExecutor } from "../db/connect";
-import { sections, selectSectionSchema } from "../db/schemas/sections";
+import { sections, selectSectionSchema, type Section } from "../db/schemas/sections";
 import { workspaces } from "../db/schemas/workspaces";
 import { sectionActivity } from "../utils/activityDefinitions";
 import { ConflictError } from "../utils/ConflictError";
@@ -75,6 +75,23 @@ const getSectionByIdResponseSchema = z.object({
 });
 
 type GetSectionByIdResponse = z.infer<typeof getSectionByIdResponseSchema>;
+
+const reorderSectionsSchema = z.object({
+  sectionIds: z.array(z.uuid()).min(1),
+});
+
+type ReorderSectionsInput = z.infer<typeof reorderSectionsSchema>;
+
+type ReorderSectionsProps = ReorderSectionsInput & {
+  workspaceId: string;
+  userId: string;
+};
+
+const reorderSectionsResponseSchema = z.object({
+  sections: z.array(selectSectionSchema),
+});
+
+type ReorderSectionsResponse = z.infer<typeof reorderSectionsResponseSchema>;
 
 type DeleteSectionProps = GetSectionByIdProps & { userId: string };
 
@@ -291,6 +308,116 @@ class SectionsService {
   }
 
   /**
+   * Rewrites the positions of the workspace's sections from a full ordered
+   * id list — the client sends every section id exactly once, in display
+   * order, and positions become 0..n-1. A list that does not match the
+   * workspace's current sections (stale view, foreign id, duplicate) raises
+   * `ConflictError`, so a reorder never silently drops or resurrects rows.
+   *
+   * Each section whose position actually changed writes a
+   * `floor_section.updated` activity row (diff on `position`) and a
+   * `floor.section.updated` event on the same transaction. Returns the
+   * sections in the new order.
+   */
+  async reorderSections(
+    props: ReorderSectionsProps,
+  ): Promise<ReorderSectionsResponse> {
+    const { sections: existing } = await this.getSections({
+      filters: { workspaceId: props.workspaceId },
+    });
+
+    const existingIds = new Set(existing.map((section) => section.id));
+    const requestedIds = new Set(props.sectionIds);
+
+    const isSameSet =
+      existing.length === props.sectionIds.length &&
+      props.sectionIds.every((id) => existingIds.has(id)) &&
+      existing.every((section) => requestedIds.has(section.id));
+
+    if (!isSameSet) {
+      throw new ConflictError(
+        "section ids do not match the workspace's sections",
+      );
+    }
+
+    if (existing.length === 0) {
+      return { sections: [] };
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { sections: [] };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+    const targetPositions = new Map(
+      props.sectionIds.map((id, index) => [id, index] as const),
+    );
+
+    const { sections: reordered, events } = await this.db.transaction(async (tx) => {
+      const updatedById = new Map<string, Section>();
+      const events: Array<Awaited<ReturnType<EventLogger["record"]>>> = [];
+
+      for (const section of existing) {
+        const nextPosition = targetPositions.get(section.id) ?? -1;
+
+        if (nextPosition === section.position) {
+          updatedById.set(section.id, section);
+          continue;
+        }
+
+        const [updated] = await tx
+          .update(sections)
+          .set({ position: nextPosition })
+          .where(eq(sections.id, section.id))
+          .returning();
+
+        if (!updated) {
+          throw new InternalError("section reorder returned no row");
+        }
+
+        await new ActivityLogger(tx).recordChange(sectionActivity, {
+          organizationId,
+          workspaceId: props.workspaceId,
+          actor: { userId: props.userId, label: actorLabel },
+          action: "updated",
+          entityId: updated.id,
+          before: section,
+          after: updated,
+          summary: `${actorLabel} reordered section "${updated.name}"`,
+        });
+
+        events.push(
+          await new EventLogger(tx).record({
+            organizationId,
+            workspaceId: props.workspaceId,
+            type: "floor.section.updated",
+            payload: { sectionId: updated.id },
+            actorUserId: props.userId,
+          }),
+        );
+
+        updatedById.set(updated.id, updated);
+      }
+
+      const rows = props.sectionIds
+        .map((id) => updatedById.get(id))
+        .filter((section) => section !== undefined);
+
+      return { sections: rows, events };
+    });
+
+    for (const event of events) {
+      dispatchDomainEvent(event);
+    }
+
+    return { sections: reordered };
+  }
+
+  /**
    * Archives a section (`is_active = false`) scoped to the workspace —
    * tables keep their assignment through the FK. An archived section is
    * already archived, the current row is returned without a new audit row.
@@ -368,6 +495,85 @@ class SectionsService {
   }
 
   /**
+   * Restores an archived section (`is_active = true`) scoped to the
+   * workspace — the un-archive edge of `deleteSection`. Already-active
+   * sections return the current row without a new audit row. A
+   * `floor_section.restored` activity row and a `floor.section.restored`
+   * event are written on the same transaction. The restore cannot hit the
+   * name unique index: the archived row still owns its name (the index is
+   * unconditional on `(workspace_id, name)`).
+   *
+   * Returns null when the section does not exist in this workspace.
+   */
+  async restoreSection(
+    props: DeleteSectionProps,
+  ): Promise<UpdateSectionResponse> {
+    const { section: existing } = await this.getSectionById({
+      id: props.id,
+      workspaceId: props.workspaceId,
+    });
+
+    if (!existing) {
+      return { section: null };
+    }
+
+    if (existing.isActive) {
+      return { section: existing };
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { section: null };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+
+    const { section, event } = await this.db.transaction(async (tx) => {
+      const [section] = await tx
+        .update(sections)
+        .set({ isActive: true })
+        .where(
+          and(
+            eq(sections.id, props.id),
+            eq(sections.workspaceId, props.workspaceId),
+          ),
+        )
+        .returning();
+
+      if (!section) {
+        throw new InternalError("section restore returned no row");
+      }
+
+      await new ActivityLogger(tx).recordChange(sectionActivity, {
+        organizationId,
+        workspaceId: props.workspaceId,
+        actor: { userId: props.userId, label: actorLabel },
+        action: "restored",
+        entityId: section.id,
+        before: existing,
+        after: section,
+      });
+
+      const event = await new EventLogger(tx).record({
+        organizationId,
+        workspaceId: props.workspaceId,
+        type: "floor.section.restored",
+        payload: { sectionId: section.id },
+        actorUserId: props.userId,
+      });
+
+      return { section, event };
+    });
+
+    dispatchDomainEvent(event);
+
+    return { section };
+  }
+
+  /**
    * Resolves the organization a workspace belongs to, for the audit rows'
    * tenant scope. Returns null when the workspace does not exist.
    */
@@ -405,12 +611,17 @@ export type {
   UpdateSectionInput,
   UpdateSectionProps,
   UpdateSectionResponse,
+  ReorderSectionsInput,
+  ReorderSectionsProps,
+  ReorderSectionsResponse,
 };
 export {
   createSectionSchema,
   createSectionResponseSchema,
   updateSectionSchema,
   updateSectionResponseSchema,
+  reorderSectionsSchema,
+  reorderSectionsResponseSchema,
   getSectionsFiltersSchema,
   getSectionsResponseSchema,
   getSectionByIdResponseSchema,

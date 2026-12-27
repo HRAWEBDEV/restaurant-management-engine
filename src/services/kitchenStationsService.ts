@@ -100,6 +100,23 @@ type GetKitchenStationByIdResponse = z.infer<
   typeof getKitchenStationByIdResponseSchema
 >;
 
+const reorderStationsSchema = z.object({
+  stationIds: z.array(z.uuid()).min(1),
+});
+
+type ReorderStationsInput = z.infer<typeof reorderStationsSchema>;
+
+type ReorderStationsProps = ReorderStationsInput & {
+  workspaceId: string;
+  userId: string;
+};
+
+const reorderStationsResponseSchema = z.object({
+  stations: z.array(selectKitchenStationSchema),
+});
+
+type ReorderStationsResponse = z.infer<typeof reorderStationsResponseSchema>;
+
 type DeleteStationProps = GetKitchenStationByIdProps & { userId: string };
 
 /**
@@ -319,6 +336,118 @@ class KitchenStationsService {
   }
 
   /**
+   * Rewrites the positions of the workspace's stations from a full ordered
+   * id list — the client sends every station id exactly once, in display
+   * order, and positions become 0..n-1. A list that does not match the
+   * workspace's current stations (stale view, foreign id, duplicate) raises
+   * `ConflictError`, so a reorder never silently drops or resurrects rows.
+   *
+   * Position is also routing config (the first station by position is the
+   * default station), so a move changes routing alongside display order.
+   * Each station whose position actually changed writes a
+   * `kitchen_station.updated` activity row (diff on `position`) and a
+   * `catalog.station.updated` event on the same transaction. Returns the
+   * stations in the new order.
+   */
+  async reorderStations(
+    props: ReorderStationsProps,
+  ): Promise<ReorderStationsResponse> {
+    const { stations: existing } = await this.getKitchenStations({
+      filters: { workspaceId: props.workspaceId },
+    });
+
+    const existingIds = new Set(existing.map((station) => station.id));
+    const requestedIds = new Set(props.stationIds);
+
+    const isSameSet =
+      existing.length === props.stationIds.length &&
+      props.stationIds.every((id) => existingIds.has(id)) &&
+      existing.every((station) => requestedIds.has(station.id));
+
+    if (!isSameSet) {
+      throw new ConflictError(
+        "station ids do not match the workspace's stations",
+      );
+    }
+
+    if (existing.length === 0) {
+      return { stations: [] };
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { stations: [] };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+    const targetPositions = new Map(
+      props.stationIds.map((id, index) => [id, index] as const),
+    );
+
+    const { stations, events } = await this.db.transaction(async (tx) => {
+      const updatedById = new Map<string, KitchenStation>();
+      const events: Array<Awaited<ReturnType<EventLogger["record"]>>> = [];
+
+      for (const station of existing) {
+        const nextPosition = targetPositions.get(station.id) ?? -1;
+
+        if (nextPosition === station.position) {
+          updatedById.set(station.id, station);
+          continue;
+        }
+
+        const [updated] = await tx
+          .update(kitchenStations)
+          .set({ position: nextPosition })
+          .where(eq(kitchenStations.id, station.id))
+          .returning();
+
+        if (!updated) {
+          throw new InternalError("kitchen station reorder returned no row");
+        }
+
+        await new ActivityLogger(tx).recordChange(kitchenStationActivity, {
+          organizationId,
+          workspaceId: props.workspaceId,
+          actor: { userId: props.userId, label: actorLabel },
+          action: "updated",
+          entityId: updated.id,
+          before: station,
+          after: updated,
+          summary: `${actorLabel} reordered station "${updated.name}"`,
+        });
+
+        events.push(
+          await new EventLogger(tx).record({
+            organizationId,
+            workspaceId: props.workspaceId,
+            type: "catalog.station.updated",
+            payload: { stationId: updated.id },
+            actorUserId: props.userId,
+          }),
+        );
+
+        updatedById.set(updated.id, updated);
+      }
+
+      const stations = props.stationIds
+        .map((id) => updatedById.get(id))
+        .filter((station) => station !== undefined);
+
+      return { stations, events };
+    });
+
+    for (const event of events) {
+      dispatchDomainEvent(event);
+    }
+
+    return { stations };
+  }
+
+  /**
    * Hard-deletes a station scoped to the workspace — menu items routed to it
    * lose their routing through the set-null FK. A `kitchen_station.deleted`
    * activity row is written on the same transaction.
@@ -477,6 +606,9 @@ export type {
   UpdateStationInput,
   UpdateStationProps,
   UpdateStationResponse,
+  ReorderStationsInput,
+  ReorderStationsProps,
+  ReorderStationsResponse,
   ResolveDefaultStationProps,
 };
 export {
@@ -484,6 +616,8 @@ export {
   createStationResponseSchema,
   updateStationSchema,
   updateStationResponseSchema,
+  reorderStationsSchema,
+  reorderStationsResponseSchema,
   getKitchenStationsFiltersSchema,
   getKitchenStationsResponseSchema,
   getKitchenStationByIdResponseSchema,

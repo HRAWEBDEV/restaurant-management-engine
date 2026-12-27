@@ -268,3 +268,129 @@ describe("SectionsService.deleteSection", () => {
     expect(missing).toBeNull();
   });
 });
+
+describe("SectionsService.reorderSections", () => {
+  it("rewrites positions from the full ordered list and audits only moves", async () => {
+    const tenant = await createTenant(testDb);
+    const mainHall = await createSection(tenant.workspace.id, tenant.user.id, "Main Hall");
+    const patio = await createSection(tenant.workspace.id, tenant.user.id, "Patio");
+    const bar = await createSection(tenant.workspace.id, tenant.user.id, "Bar");
+
+    const { sections: reordered } = await sectionsService.reorderSections({
+      workspaceId: tenant.workspace.id,
+      userId: tenant.user.id,
+      sectionIds: [bar.id, patio.id, mainHall.id],
+    });
+
+    expect(reordered.map((section) => section.name)).toEqual([
+      "Bar",
+      "Patio",
+      "Main Hall",
+    ]);
+    expect(reordered.map((section) => section.position)).toEqual([0, 1, 2]);
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, tenant.workspace.id));
+    const reorderLogs = logs.filter((log) =>
+      log.summary.includes("reordered section"),
+    );
+    expect(reorderLogs).toHaveLength(2);
+    expect(reorderLogs.map((log) => log.entityId).sort()).toEqual(
+      [bar.id, mainHall.id].sort(),
+    );
+  });
+
+  it("raises ConflictError when the list does not match the workspace's sections", async () => {
+    const tenant = await createTenant(testDb);
+    const mainHall = await createSection(tenant.workspace.id, tenant.user.id, "Main Hall");
+    const patio = await createSection(tenant.workspace.id, tenant.user.id, "Patio");
+
+    await expect(
+      sectionsService.reorderSections({
+        workspaceId: tenant.workspace.id,
+        userId: tenant.user.id,
+        sectionIds: [mainHall.id],
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    const other = await createTenant(testDb);
+    const foreign = await createSection(other.workspace.id, other.user.id, "Foreign");
+
+    await expect(
+      sectionsService.reorderSections({
+        workspaceId: tenant.workspace.id,
+        userId: tenant.user.id,
+        sectionIds: [mainHall.id, patio.id, foreign.id],
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("rolls back the reorder and its audit rows when the transaction fails", async () => {
+    const tenant = await createTenant(testDb);
+    const mainHall = await createSection(tenant.workspace.id, tenant.user.id, "Main Hall");
+    const patio = await createSection(tenant.workspace.id, tenant.user.id, "Patio");
+
+    await expect(
+      testDb.transaction(async (tx) => {
+        await new SectionsService(tx).reorderSections({
+          workspaceId: tenant.workspace.id,
+          userId: tenant.user.id,
+          sectionIds: [patio.id, mainHall.id],
+        });
+
+        throw new Error("rollback");
+      }),
+    ).rejects.toMatchObject({ message: "rollback" });
+
+    const rows = await testDb
+      .select()
+      .from(sections)
+      .where(eq(sections.workspaceId, tenant.workspace.id));
+    expect(rows.find((row) => row.id === mainHall.id)?.position).toBe(0);
+    expect(rows.find((row) => row.id === patio.id)?.position).toBe(1);
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(
+        and(
+          eq(activityLogs.workspaceId, tenant.workspace.id),
+          eq(activityLogs.entityType, "floor_section"),
+        ),
+      );
+    expect(logs.filter((log) => log.summary.includes("reordered"))).toHaveLength(
+      0,
+    );
+  });
+
+  it("writes one updated event per moved section", async () => {
+    const tenant = await createTenant(testDb);
+    const mainHall = await createSection(tenant.workspace.id, tenant.user.id, "Main Hall");
+    const patio = await createSection(tenant.workspace.id, tenant.user.id, "Patio");
+
+    await sectionsService.reorderSections({
+      workspaceId: tenant.workspace.id,
+      userId: tenant.user.id,
+      sectionIds: [patio.id, mainHall.id],
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, tenant.workspace.id))
+      .orderBy(domainEvents.seq);
+
+    // The reorder swaps both sections (0 <-> 1), so each writes its own
+    // updated event, mirroring its audit row.
+    expect(events.map((event) => event.type)).toEqual([
+      "floor.section.created",
+      "floor.section.created",
+      "floor.section.updated",
+      "floor.section.updated",
+    ]);
+    expect(events[2]?.payload).toEqual({ sectionId: mainHall.id });
+    expect(events[3]?.payload).toEqual({ sectionId: patio.id });
+  });
+});

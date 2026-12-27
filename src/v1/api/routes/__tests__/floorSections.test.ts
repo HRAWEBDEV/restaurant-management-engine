@@ -199,11 +199,16 @@ describe("floor sections tenancy and permissions", () => {
       method: "DELETE",
       headers: memberHeaders,
     });
+    const restore = await app.request(`${BASE}/${section.section.id}/restore`, {
+      method: "POST",
+      headers: memberHeaders,
+    });
 
     expect(list.status).toBe(403);
     expect(create.status).toBe(403);
     expect(update.status).toBe(403);
     expect(remove.status).toBe(403);
+    expect(restore.status).toBe(403);
   });
 });
 
@@ -330,5 +335,157 @@ describe("DELETE /workspace/floor/sections/{sectionId}", () => {
     }>(list);
     expect(listBody.sections).toHaveLength(1);
     expect(listBody.sections[0]?.isActive).toBe(false);
+  });
+});
+
+describe("POST /workspace/floor/sections/{sectionId}/restore", () => {
+  it("restores an archived section and the grid shows it again", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const headers = { cookie, ...tenantHeaders(organization.id, workspace.id) };
+    const section = await createSection(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Main Hall",
+    );
+
+    await app.request(`${BASE}/${section.section.id}`, {
+      method: "DELETE",
+      headers,
+    });
+
+    const restored = await app.request(
+      `${BASE}/${section.section.id}/restore`,
+      { method: "POST", headers },
+    );
+    expect(restored.status).toBe(200);
+    const body = await jsonBody<{ section: { isActive: boolean } }>(restored);
+    expect(body.section.isActive).toBe(true);
+
+    const grid = await app.request("/api/v1/workspace/floor", { headers });
+    const gridBody = await jsonBody<{
+      sections: Array<{ id: string; tables: unknown[] }>;
+    }>(grid);
+    expect(gridBody.sections.map((entry) => entry.id)).toEqual([
+      section.section.id,
+    ]);
+  });
+
+  it("restoring an active section is idempotent", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const section = await createSection(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Main Hall",
+    );
+
+    const response = await app.request(`${BASE}/${section.section.id}/restore`, {
+      method: "POST",
+      headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{ section: { isActive: boolean } }>(response);
+    expect(body.section.isActive).toBe(true);
+  });
+
+  it("404s an unknown section id", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+
+    const response = await app.request(
+      `${BASE}/22222222-2222-4222-8222-222222222222/restore`,
+      {
+        method: "POST",
+        headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
+      },
+    );
+
+    expect(response.status).toBe(404);
+  });
+});
+
+describe("PATCH /workspace/floor/sections/reorder", () => {
+  it("rewrites positions from the full ordered list", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const mainHall = await createSection(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Main Hall",
+    );
+    const patio = await createSection(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Patio",
+    );
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({
+        sectionIds: [patio.section.id, mainHall.section.id],
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      sections: Array<{ id: string; position: number }>;
+    }>(response);
+    expect(body.sections.map((section) => section.id)).toEqual([
+      patio.section.id,
+      mainHall.section.id,
+    ]);
+    expect(body.sections.map((section) => section.position)).toEqual([0, 1]);
+  });
+
+  it("rejects a stale list with 409", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const mainHall = await createSection(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Main Hall",
+    );
+    await createSection(cookie, organization.id, workspace.id, "Patio");
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({ sectionIds: [mainHall.section.id] }),
+    });
+
+    expect(response.status).toBe(409);
+  });
+
+  it("rejects an invalid body with 400", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({ sectionIds: "not-a-list" }),
+    });
+
+    expect(response.status).toBe(400);
   });
 });

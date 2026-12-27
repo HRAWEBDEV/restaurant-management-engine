@@ -275,3 +275,133 @@ describe("KitchenStationsService.deleteStation", () => {
     expect(stillThere?.id).toBe(station.id);
   });
 });
+
+describe("KitchenStationsService.reorderStations", () => {
+  it("rewrites positions from the full ordered list and audits only moves", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const grill = await createStation(workspace.id, owner.id, "Grill");
+    const fry = await createStation(workspace.id, owner.id, "Fry");
+    const expo = await createStation(workspace.id, owner.id, "Expo");
+
+    const { stations: reordered } = await kitchenStationsService.reorderStations({
+      workspaceId: workspace.id,
+      userId: owner.id,
+      stationIds: [expo.id, fry.id, grill.id],
+    });
+
+    expect(reordered.map((station) => station.name)).toEqual([
+      "Expo",
+      "Fry",
+      "Grill",
+    ]);
+    expect(reordered.map((station) => station.position)).toEqual([0, 1, 2]);
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(eq(activityLogs.workspaceId, workspace.id));
+    const reorderLogs = logs.filter((log) =>
+      log.summary.includes("reordered station"),
+    );
+    expect(reorderLogs).toHaveLength(2);
+    expect(reorderLogs.map((log) => log.entityId).sort()).toEqual(
+      [expo.id, grill.id].sort(),
+    );
+  });
+
+  it("raises ConflictError when the list does not match the workspace's stations", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const grill = await createStation(workspace.id, owner.id, "Grill");
+    const fry = await createStation(workspace.id, owner.id, "Fry");
+
+    await expect(
+      kitchenStationsService.reorderStations({
+        workspaceId: workspace.id,
+        userId: owner.id,
+        stationIds: [grill.id],
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    const other = await createWorkspace();
+    const foreign = await createStation(
+      other.workspace.id,
+      other.owner.id,
+      "Foreign",
+    );
+
+    await expect(
+      kitchenStationsService.reorderStations({
+        workspaceId: workspace.id,
+        userId: owner.id,
+        stationIds: [grill.id, fry.id, foreign.id],
+      }),
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("rolls back the reorder and its audit rows when the transaction fails", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const grill = await createStation(workspace.id, owner.id, "Grill");
+    const fry = await createStation(workspace.id, owner.id, "Fry");
+
+    await expect(
+      testDb.transaction(async (tx) => {
+        await new KitchenStationsService(tx).reorderStations({
+          workspaceId: workspace.id,
+          userId: owner.id,
+          stationIds: [fry.id, grill.id],
+        });
+
+        throw new Error("rollback");
+      }),
+    ).rejects.toMatchObject({ message: "rollback" });
+
+    const rows = await testDb
+      .select()
+      .from(kitchenStations)
+      .where(eq(kitchenStations.workspaceId, workspace.id));
+    expect(rows.find((row) => row.id === grill.id)?.position).toBe(0);
+    expect(rows.find((row) => row.id === fry.id)?.position).toBe(1);
+
+    const logs = await testDb
+      .select()
+      .from(activityLogs)
+      .where(
+        and(
+          eq(activityLogs.workspaceId, workspace.id),
+          eq(activityLogs.entityType, "kitchen_station"),
+        ),
+      );
+    expect(logs.filter((log) => log.summary.includes("reordered"))).toHaveLength(
+      0,
+    );
+  });
+
+  it("writes one updated event per moved station", async () => {
+    const { owner, workspace } = await createWorkspace();
+    const grill = await createStation(workspace.id, owner.id, "Grill");
+    const fry = await createStation(workspace.id, owner.id, "Fry");
+
+    await kitchenStationsService.reorderStations({
+      workspaceId: workspace.id,
+      userId: owner.id,
+      stationIds: [fry.id, grill.id],
+    });
+
+    const events = await testDb
+      .select()
+      .from(domainEvents)
+      .where(eq(domainEvents.workspaceId, workspace.id))
+      .orderBy(domainEvents.seq);
+
+    // The reorder swaps both stations (0 <-> 1), so each writes its own
+    // updated event, mirroring its audit row.
+    expect(events.map((event) => event.type)).toEqual([
+      "catalog.station.created",
+      "catalog.station.created",
+      "catalog.station.updated",
+      "catalog.station.updated",
+    ]);
+    expect(events[2]?.payload).toEqual({ stationId: grill.id });
+    expect(events[3]?.payload).toEqual({ stationId: fry.id });
+  });
+});

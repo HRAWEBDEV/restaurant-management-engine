@@ -6,6 +6,8 @@ import {
   createStationSchema,
   getKitchenStationsResponseSchema,
   KitchenStationsService,
+  reorderStationsResponseSchema,
+  reorderStationsSchema,
   updateStationResponseSchema,
   updateStationSchema,
 } from "../../../services/kitchenStationsService";
@@ -145,6 +147,76 @@ const createStationRoute = createRoute({
     },
     409: {
       description: "A station with that name already exists in the workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+const reorderStationsRoute = createRoute({
+  operationId: "reorderStations",
+  method: "patch",
+  path: "/workspace/catalog/stations/reorder",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "catalog:station:update",
+    }),
+  ],
+  tags: ["catalog"],
+  summary: "Reorder the active workspace's kitchen stations",
+  description:
+    "Rewrites station positions from a full ordered id list — the client sends every station id of the workspace exactly once, in display order, and positions become 0..n-1. A list that does not match the workspace's current stations (stale view, foreign id, duplicate) is rejected as a conflict, so a reorder never silently drops or resurrects rows. Position is also routing config — the first station by position is the default station items without a station_id route to. Requires catalog:station:update; one kitchen_station.updated audit row and one catalog.station.updated event are written per moved station on the same transaction.",
+  request: {
+    headers: tenantHeadersSchema,
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: reorderStationsSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "The workspace's stations in the new order",
+      content: {
+        "application/json": {
+          schema: reorderStationsResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant catalog:station:update",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description: "The id list does not match the workspace's stations",
       content: {
         "application/json": {
           schema: errorResponseSchema,
@@ -319,6 +391,23 @@ kitchenStationsRoutes.openapi(createStationRoute, async (c) => {
   }
 
   return c.json(result, StatusCodes.CREATED);
+});
+
+// The reorder route must be registered before the {stationId} param routes so
+// PATCH /stations/reorder is not captured by the param pattern.
+kitchenStationsRoutes.openapi(reorderStationsRoute, async (c) => {
+  const body = c.req.valid("json");
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  const result = await new KitchenStationsService(db).reorderStations({
+    ...body,
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  return c.json(result, StatusCodes.OK);
 });
 
 kitchenStationsRoutes.openapi(updateStationRoute, async (c) => {

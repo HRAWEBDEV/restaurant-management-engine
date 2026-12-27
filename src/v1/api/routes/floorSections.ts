@@ -5,6 +5,8 @@ import {
   createSectionResponseSchema,
   createSectionSchema,
   getSectionsResponseSchema,
+  reorderSectionsResponseSchema,
+  reorderSectionsSchema,
   SectionsService,
   updateSectionResponseSchema,
   updateSectionSchema,
@@ -152,6 +154,76 @@ const createSectionRoute = createRoute({
   },
 });
 
+const reorderSectionsRoute = createRoute({
+  operationId: "reorderSections",
+  method: "patch",
+  path: "/workspace/floor/sections/reorder",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "floor:section:update",
+    }),
+  ],
+  tags: ["floor"],
+  summary: "Reorder the active workspace's floor sections",
+  description:
+    "Rewrites section positions from a full ordered id list — the client sends every section id of the workspace exactly once, in display order, and positions become 0..n-1. A list that does not match the workspace's current sections (stale view, foreign id, duplicate) is rejected as a conflict, so a reorder never silently drops or resurrects rows. Requires floor:section:update; one floor_section.updated audit row and one floor.section.updated event are written per moved section on the same transaction.",
+  request: {
+    headers: tenantHeadersSchema,
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: reorderSectionsSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "The workspace's sections in the new order",
+      content: {
+        "application/json": {
+          schema: reorderSectionsResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant floor:section:update",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description: "The id list does not match the workspace's sections",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 const updateSectionRoute = createRoute({
   operationId: "updateSection",
   method: "patch",
@@ -290,6 +362,63 @@ const deleteSectionRoute = createRoute({
   },
 });
 
+const restoreSectionRoute = createRoute({
+  operationId: "restoreSection",
+  method: "post",
+  path: "/workspace/floor/sections/{sectionId}/restore",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "floor:section:restore",
+    }),
+  ],
+  tags: ["floor"],
+  summary: "Restore an archived floor section of the active workspace",
+  description:
+    "Restores an archived section (is_active = true) — the un-archive edge of the delete endpoint; its tables reappear on the floor grid through their kept assignment. Already-active sections return the current row without a new audit row. Requires floor:section:restore; a floor_section.restored audit row and a floor.section.restored event are written on the same transaction. A section of another workspace is indistinguishable from a missing one and reported as not found.",
+  request: {
+    headers: tenantHeadersSchema,
+    params: z.object({
+      sectionId: z.uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Section restored (or already active); returns the updated row",
+      content: {
+        "application/json": {
+          schema: updateSectionResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant floor:section:restore",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "No section with that id in the x-workspace-id workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 floorSectionsRoutes.openapi(getSectionsRoute, async (c) => {
   const { workspaceId } = requireWorkspaceContext(c);
 
@@ -319,6 +448,23 @@ floorSectionsRoutes.openapi(createSectionRoute, async (c) => {
   return c.json(result, StatusCodes.CREATED);
 });
 
+// The reorder route must be registered before the {sectionId} param routes so
+// PATCH /sections/reorder is not captured by the param pattern.
+floorSectionsRoutes.openapi(reorderSectionsRoute, async (c) => {
+  const body = c.req.valid("json");
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  const result = await new SectionsService(db).reorderSections({
+    ...body,
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  return c.json(result, StatusCodes.OK);
+});
+
 floorSectionsRoutes.openapi(updateSectionRoute, async (c) => {
   const { sectionId } = c.req.valid("param");
   const body = c.req.valid("json");
@@ -346,6 +492,25 @@ floorSectionsRoutes.openapi(deleteSectionRoute, async (c) => {
   const user = getContextUser(c);
 
   const result = await new SectionsService(db).deleteSection({
+    id: sectionId,
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  if (!result.section) {
+    throw new NotFoundError("section not found in this workspace");
+  }
+
+  return c.json(result, StatusCodes.OK);
+});
+
+floorSectionsRoutes.openapi(restoreSectionRoute, async (c) => {
+  const { sectionId } = c.req.valid("param");
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  const result = await new SectionsService(db).restoreSection({
     id: sectionId,
     workspaceId,
     // Always from the session; never from the request body.

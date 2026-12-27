@@ -393,3 +393,85 @@ describe("DELETE /workspace/catalog/stations/{stationId}", () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe("PATCH /workspace/catalog/stations/reorder", () => {
+  it("rewrites positions from the full ordered list", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const grill = await createStation(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Grill",
+    );
+    const fry = await createStation(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Fry",
+    );
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({
+        stationIds: [fry.station.id, grill.station.id],
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{
+      stations: Array<{ id: string; position: number }>;
+    }>(response);
+    expect(body.stations.map((station) => station.id)).toEqual([
+      fry.station.id,
+      grill.station.id,
+    ]);
+    expect(body.stations.map((station) => station.position)).toEqual([0, 1]);
+  });
+
+  it("rejects a stale list with 409", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const grill = await createStation(
+      cookie,
+      organization.id,
+      workspace.id,
+      "Grill",
+    );
+    await createStation(cookie, organization.id, workspace.id, "Fry");
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({ stationIds: [grill.station.id] }),
+    });
+
+    expect(response.status).toBe(409);
+  });
+
+  it("rejects an invalid body with 400", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+
+    const response = await app.request(`${BASE}/reorder`, {
+      method: "PATCH",
+      headers: {
+        ...jsonHeaders(),
+        cookie,
+        ...tenantHeaders(organization.id, workspace.id),
+      },
+      body: JSON.stringify({ stationIds: "not-a-list" }),
+    });
+
+    expect(response.status).toBe(400);
+  });
+});
