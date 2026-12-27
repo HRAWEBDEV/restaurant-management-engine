@@ -722,6 +722,87 @@ class TablesService {
   }
 
   /**
+   * Restores an archived table (`is_active = true`) scoped to the
+   * workspace — the un-archive edge of `deleteTable`. Already-active
+   * tables return the current row without a new audit row. A table that
+   * was archived while merged stays blocked (the split restores it); the
+   * restored state is whatever the row carried when archived (always
+   * `free`, since archive refuses a busy table). The restore cannot hit
+   * the name unique index: the archived row still owns its name (the
+   * index is unconditional on `(workspace_id, name)`). A
+   * `floor_table.restored` activity row and a `floor.table.restored`
+   * event are written on the same transaction.
+   *
+   * Returns null when the table does not exist in this workspace.
+   */
+  async restoreTable(props: DeleteTableProps): Promise<UpdateTableResponse> {
+    const { table: existing } = await this.getTableById({
+      id: props.id,
+      workspaceId: props.workspaceId,
+    });
+
+    if (!existing) {
+      return { table: null };
+    }
+
+    if (existing.isActive) {
+      return { table: existing };
+    }
+
+    if (existing.mergedIntoId) {
+      throw new ConflictError(
+        "a merged table cannot be restored; split it out first",
+      );
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { table: null };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+
+    const { table, event } = await this.db.transaction(async (tx) => {
+      const [table] = await tx
+        .update(tables)
+        .set({ isActive: true })
+        .where(and(eq(tables.id, props.id), eq(tables.workspaceId, props.workspaceId)))
+        .returning();
+
+      if (!table) {
+        throw new InternalError("table restore returned no row");
+      }
+
+      await new ActivityLogger(tx).recordChange(tableActivity, {
+        organizationId,
+        workspaceId: props.workspaceId,
+        actor: { userId: props.userId, label: actorLabel },
+        action: "restored",
+        entityId: table.id,
+        before: existing,
+        after: table,
+      });
+
+      const event = await new EventLogger(tx).record({
+        organizationId,
+        workspaceId: props.workspaceId,
+        type: "floor.table.restored",
+        payload: { tableId: table.id },
+        actorUserId: props.userId,
+      });
+
+      return { table, event };
+    });
+
+    dispatchDomainEvent(event);
+
+    return { table };
+  }
+
+  /**
    * Moves a table along the state machine (`POST .../state { to, reason }`).
    * Illegal transitions raise `ConflictError`; the walk-out edge
    * (`seated -> free`) additionally requires a reason. A merged child

@@ -112,11 +112,13 @@ const inventoryStockCountEventTypes = [
   "inventory.stock_count.completed",
 ] as const;
 
-// Floor sections: lifecycle only (deletions are archives).
+// Floor sections: lifecycle only (deletions are archives; restore is the
+// un-archive edge).
 const floorSectionEventTypes = [
   "floor.section.created",
   "floor.section.updated",
   "floor.section.archived",
+  "floor.section.restored",
 ] as const;
 
 // Floor tables: lifecycle plus the live-state verbs — seated is the walk-in
@@ -127,6 +129,7 @@ const floorTableEventTypes = [
   "floor.table.created",
   "floor.table.updated",
   "floor.table.archived",
+  "floor.table.restored",
   "floor.table.seated",
   "floor.table.state_changed",
   "floor.table.merged",

@@ -95,6 +95,7 @@ type TablePayload = {
     state: string;
     seatCount: number;
     sectionId: string | null;
+    isActive: boolean;
   };
 };
 
@@ -198,11 +199,16 @@ describe("floor tables tenancy and permissions", () => {
       method: "POST",
       headers: memberHeaders,
     });
+    const restore = await app.request(`${TABLES}/${table.table.id}/restore`, {
+      method: "POST",
+      headers: memberHeaders,
+    });
 
     expect(seat.status).toBe(403);
     expect(transition.status).toBe(403);
     expect(merge.status).toBe(403);
     expect(split.status).toBe(403);
+    expect(restore.status).toBe(403);
   });
 });
 
@@ -483,5 +489,104 @@ describe("DELETE /workspace/floor/tables/{tableId}", () => {
     expect(removed.status).toBe(200);
     const body = await jsonBody<{ table: { isActive: boolean } }>(removed);
     expect(body.table.isActive).toBe(false);
+  });
+});
+
+describe("POST /workspace/floor/tables/{tableId}/restore", () => {
+  it("restores an archived table and the grid shows it again", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const headers = { cookie, ...tenantHeaders(organization.id, workspace.id) };
+    const table = await createTable(cookie, organization.id, workspace.id, "T1");
+
+    await app.request(`${TABLES}/${table.table.id}`, {
+      method: "DELETE",
+      headers,
+    });
+
+    const restored = await app.request(`${TABLES}/${table.table.id}/restore`, {
+      method: "POST",
+      headers,
+    });
+    expect(restored.status).toBe(200);
+    const body = await jsonBody<TablePayload>(restored);
+    expect(body.table.isActive).toBe(true);
+    expect(body.table.state).toBe("free");
+
+    const grid = await app.request(BASE, { headers });
+    const gridBody = await jsonBody<{ tables: Array<{ id: string }> }>(grid);
+    expect(gridBody.tables.map((entry) => entry.id)).toEqual([table.table.id]);
+  });
+
+  it("restoring an active table is idempotent", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const table = await createTable(cookie, organization.id, workspace.id, "T1");
+
+    const response = await app.request(`${TABLES}/${table.table.id}/restore`, {
+      method: "POST",
+      headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
+    });
+
+    expect(response.status).toBe(200);
+    const body = await jsonBody<{ table: { isActive: boolean } }>(response);
+    expect(body.table.isActive).toBe(true);
+  });
+
+  it("409s a table that was archived while merged", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+    const headers = { cookie, ...tenantHeaders(organization.id, workspace.id) };
+    const parent = await createTable(cookie, organization.id, workspace.id, "T1");
+    const child = await createTable(cookie, organization.id, workspace.id, "T2");
+
+    const merged = await app.request(`${TABLES}/${parent.table.id}/merge`, {
+      method: "POST",
+      headers: { ...jsonHeaders(), ...headers },
+      body: JSON.stringify({ childTableIds: [child.table.id] }),
+    });
+    expect(merged.status).toBe(200);
+
+    // The child is free with nothing merged into it, so archiving succeeds
+    // even though it is itself a merged child.
+    const archived = await app.request(`${TABLES}/${child.table.id}`, {
+      method: "DELETE",
+      headers,
+    });
+    expect(archived.status).toBe(200);
+
+    const restored = await app.request(`${TABLES}/${child.table.id}/restore`, {
+      method: "POST",
+      headers,
+    });
+    expect(restored.status).toBe(409);
+
+    // The split is the way out: after it, the restore succeeds.
+    await app.request(`${TABLES}/${parent.table.id}/split`, {
+      method: "POST",
+      headers,
+    });
+    const afterSplit = await app.request(`${TABLES}/${child.table.id}/restore`, {
+      method: "POST",
+      headers,
+    });
+    expect(afterSplit.status).toBe(200);
+    const body = await jsonBody<{ table: { isActive: boolean } }>(afterSplit);
+    expect(body.table.isActive).toBe(true);
+  });
+
+  it("404s an unknown table id", async () => {
+    const { cookie } = await signUp();
+    const { organization, workspace } = await createOrganization(cookie);
+
+    const response = await app.request(
+      `${TABLES}/22222222-2222-4222-8222-222222222222/restore`,
+      {
+        method: "POST",
+        headers: { cookie, ...tenantHeaders(organization.id, workspace.id) },
+      },
+    );
+
+    expect(response.status).toBe(404);
   });
 });

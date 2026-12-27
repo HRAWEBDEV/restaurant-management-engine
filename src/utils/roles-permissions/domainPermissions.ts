@@ -8,7 +8,9 @@
  *
  * `:create` / `:update` / `:delete` variants are declared only where the
  * resource supports them: append-only ledgers (adjustments) and one-shot
- * actions (waste, merge/split, tips) get the single action they need.
+ * actions (waste, merge/split, tips) get the single action they need, and
+ * the floor's un-archive verbs (`floor:section:restore`,
+ * `floor:table:restore`) ride the same pattern.
  */
 const catalogPermissions = [
   "catalog:read",
@@ -58,9 +60,11 @@ const floorPermissions = [
   "floor:section:create",
   "floor:section:update",
   "floor:section:delete",
+  "floor:section:restore",
   "floor:table:create",
   "floor:table:update",
   "floor:table:delete",
+  "floor:table:restore",
   "floor:table:merge",
   "floor:table:split",
   "floor:reservation:create",

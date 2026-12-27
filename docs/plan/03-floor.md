@@ -52,8 +52,8 @@ Mounted after the tenant middlewares.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET/POST | `/workspace/floor/sections` · PATCH/DELETE `/{sectionId}` | archive on delete |
-| GET/POST | `/workspace/floor/tables` · GET/PATCH/DELETE `/{tableId}` | PATCH covers name/seats/section/position/layout |
+| GET/POST | `/workspace/floor/sections` · PATCH/DELETE `/{sectionId}` · POST `/{sectionId}/restore` | archive on delete; restore is the un-archive edge |
+| GET/POST | `/workspace/floor/tables` · GET/PATCH/DELETE `/{tableId}` · POST `/{tableId}/restore` | PATCH covers name/seats/section/position/layout; restore is the un-archive edge |
 | PUT | `/workspace/floor/layout` | bulk save of `pos_x/pos_y` per table |
 | POST | `/workspace/floor/tables/{tableId}/state` | `{ to, reason? }`; illegal → 409 |
 | POST | `/workspace/floor/tables/{tableId}/seat` | walk-in seat: `{ partySize }` → `seated` |
@@ -110,9 +110,11 @@ Build notes (2026-12-10, deviations from the doc as written):
   the whole seat back.
 - Table and section deletion are **archives** (`is_active = false`), matching the catalog
   conventions; reservations hard-delete (planning records). Archiving is refused while a
-  table is not free or is a merge parent.
+  table is not free or is a merge parent. The un-archive edge is
+  `POST .../restore` (`floor:section:restore` / `floor:table:restore`), refused while a
+  table was archived merged.
 - Extra events beyond the doc's list, mirroring the audit vocabulary:
-  `floor.table.created/updated/archived/merged/split`,
+  `floor.table.created/updated/archived/restored/merged/split`,
   `floor.reservation.updated/no_show/deleted`, `floor.section.*`.
 - `table_state_history.order_id` is a plain uuid column; the FK lands with Phase 4's
   orders table.

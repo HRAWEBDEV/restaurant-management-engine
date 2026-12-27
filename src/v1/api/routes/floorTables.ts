@@ -411,6 +411,71 @@ const deleteTableRoute = createRoute({
   },
 });
 
+const restoreTableRoute = createRoute({
+  operationId: "restoreTable",
+  method: "post",
+  path: "/workspace/floor/tables/{tableId}/restore",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "floor:table:restore",
+    }),
+  ],
+  tags: ["floor"],
+  summary: "Restore an archived table of the active workspace",
+  description:
+    "Restores an archived table (is_active = true) — the un-archive edge of the delete endpoint; the table reappears on the floor grid in the state it carried when archived (always free). Already-active tables return the current row without a new audit row, and a table that was archived while merged stays blocked until a split restores it. Requires floor:table:restore; a floor_table.restored audit row and a floor.table.restored event are written on the same transaction. A table of another workspace is indistinguishable from a missing one and reported as not found.",
+  request: {
+    headers: tenantHeadersSchema,
+    params: z.object({
+      tableId: z.uuid(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Table restored (or already active); returns the updated row",
+      content: {
+        "application/json": {
+          schema: updateTableResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant floor:table:restore",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description: "No table with that id in the x-workspace-id workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description: "The table was archived while merged into another table",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
 const saveLayoutRoute = createRoute({
   operationId: "saveLayout",
   method: "put",
@@ -873,6 +938,25 @@ floorTablesRoutes.openapi(deleteTableRoute, async (c) => {
   const user = getContextUser(c);
 
   const result = await new TablesService(db).deleteTable({
+    id: tableId,
+    workspaceId,
+    // Always from the session; never from the request body.
+    userId: user.id,
+  });
+
+  if (!result.table) {
+    throw new NotFoundError("table not found in this workspace");
+  }
+
+  return c.json(result, StatusCodes.OK);
+});
+
+floorTablesRoutes.openapi(restoreTableRoute, async (c) => {
+  const { tableId } = c.req.valid("param");
+  const { workspaceId } = requireWorkspaceContext(c);
+  const user = getContextUser(c);
+
+  const result = await new TablesService(db).restoreTable({
     id: tableId,
     workspaceId,
     // Always from the session; never from the request body.

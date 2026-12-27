@@ -479,12 +479,12 @@ type ParLevelActivityAction = (typeof parLevelActivity)["actions"][number];
 
 /**
  * Audit definition for floor sections. Deletions are archives
- * (`is_active = false`), hence the `archived` verb; `position` is in the
- * diff so reorder moves are captured.
+ * (`is_active = false`), hence the `archived` verb with `restored` as the
+ * un-archive edge; `position` is in the diff so reorder moves are captured.
  */
 const sectionActivity = defineActivity<Section>()({
   entityType: "floor_section",
-  actions: ["created", "updated", "archived"],
+  actions: ["created", "updated", "archived", "restored"],
   diff: ["name", "position", "isActive"],
   summarize: ({ action, actor, before, after }) => {
     const name = after?.name ?? before?.name;
@@ -497,11 +497,11 @@ type SectionActivityAction = (typeof sectionActivity)["actions"][number];
 
 /**
  * Audit definition for floor tables. Deletions are archives
- * (`is_active = false`); the state-machine verbs `seated` and
- * `state_changed` record live-state moves (the full transition trail lives
- * in `table_state_history`), and `merged` / `split` record the structural
- * changes — the other side of each lives outside the row, so those
- * summaries are caller-supplied.
+ * (`is_active = false`) with `restored` as the un-archive edge; the
+ * state-machine verbs `seated` and `state_changed` record live-state moves
+ * (the full transition trail lives in `table_state_history`), and
+ * `merged` / `split` record the structural changes — the other side of each
+ * lives outside the row, so those summaries are caller-supplied.
  */
 const tableActivity = defineActivity<Table>()({
   entityType: "floor_table",
@@ -509,6 +509,7 @@ const tableActivity = defineActivity<Table>()({
     "created",
     "updated",
     "archived",
+    "restored",
     "seated",
     "state_changed",
     "merged",
