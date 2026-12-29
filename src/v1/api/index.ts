@@ -103,7 +103,7 @@ apiV1Routes.openAPIRegistry.registerComponent("securitySchemes", "workspaceHeade
 apiV1Routes.doc("/doc", {
   openapi: "3.0.0",
   info: {
-    title: "Restaurant Manager API",
+    title: "Restaurant Management Engine",
     version: "1.0.0",
     description: "Version 1 API",
   },
@@ -114,6 +114,7 @@ apiV1Routes.get(
   swaggerUI({
     url: "/api/v1/doc",
     persistAuthorization: true,
+    filter: true,
   }),
 );
 

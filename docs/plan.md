@@ -1,6 +1,6 @@
 # Delivery Plan — Toward a Toast-class Restaurant OS
 
-The build order for taking `restaurant-manager-api` from a finished tenancy foundation to a
+The build order for taking `restaurant-management-engine` from a finished tenancy foundation to a
 full restaurant management platform (menu, floor, orders, kitchen, payments, inventory, labor,
 reporting — think Toast). This document is the map; each phase has its own detailed doc in
 `docs/plan/`.

@@ -1,6 +1,6 @@
 # Architecture
 
-`restaurant-manager-api` is a layered TypeScript service on the Bun runtime:
+`restaurant-management-engine` is a layered TypeScript service on the Bun runtime:
 
 ```
 Client

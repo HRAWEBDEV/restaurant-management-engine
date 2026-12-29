@@ -1,6 +1,6 @@
 # Restaurant Management Engine — Agent Guide
 
-`restaurant-manager-api` is a Bun-native, multi-tenant HTTP API for restaurant operations
+`restaurant-management-engine` is a Bun-native, multi-tenant HTTP API for restaurant operations
 (catalog, floor, orders, kitchen, inventory, staff, payments, reporting). It is mid-build:
 auth, organization, user, workspace, member, and invitation routes; the full tenancy schema
 (organizations, workspaces, members, invitations, activity logs); services for those aggregates;

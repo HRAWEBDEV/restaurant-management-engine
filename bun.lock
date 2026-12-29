@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "restaurant-manager-api",
+      "name": "restaurant-management-engine",
       "dependencies": {
         "@better-auth/drizzle-adapter": "^1.7.14",
         "@hono/bun": "^1.0.1",

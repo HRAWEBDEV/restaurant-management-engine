@@ -1,6 +1,6 @@
 # Product Scope
 
-`restaurant-manager-api` is the authoritative backend for a restaurant's operational state. It owns
+`restaurant-management-engine` is the authoritative backend for a restaurant's operational state. It owns
 the domain rules for catalog, floor, orders, kitchen, inventory, staff, and money, and exposes them
 through a consistent, validated API consumed by any number of clients (POS, kitchen display,
 customer ordering, admin, back office). It enforces state transitions, money integrity,
