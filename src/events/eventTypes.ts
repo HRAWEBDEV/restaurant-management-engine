@@ -98,9 +98,11 @@ const inventorySupplierEventTypes = [
 ] as const;
 
 // Purchase order lifecycle, one event per transition; receiving emits one
-// per receive call (the movements it writes emit their own).
+// per receive call (the movements it writes emit their own). The update is
+// a draft edit (header fields and/or replaced lines), not a transition.
 const inventoryPurchaseOrderEventTypes = [
   "inventory.purchase_order.created",
+  "inventory.purchase_order.updated",
   "inventory.purchase_order.sent",
   "inventory.purchase_order.received",
   "inventory.purchase_order.closed",

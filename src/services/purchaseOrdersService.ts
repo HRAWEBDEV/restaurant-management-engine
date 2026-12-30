@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte } from "drizzle-orm";
 import type { DBExecutor } from "../db/connect";
 import { ingredients } from "../db/schemas/ingredients";
 import {
@@ -7,6 +7,7 @@ import {
   selectPurchaseOrderLineSchema,
 } from "../db/schemas/purchaseOrderLines";
 import {
+  purchaseOrderStatuses,
   purchaseOrders,
   selectPurchaseOrderSchema,
 } from "../db/schemas/purchaseOrders";
@@ -60,8 +61,46 @@ type CreatePurchaseOrderResponse = z.infer<
 
 type PurchaseOrderDetail = z.infer<typeof purchaseOrderDetailSchema>;
 
+const updatePurchaseOrderSchema = z.object({
+  supplierId: z.uuid().optional(),
+  expectedAt: z.coerce.date().nullable().optional(),
+  reference: z.string().min(1).max(100).nullable().optional(),
+  // When present, the order's lines are replaced wholesale (same
+  // validation as create: workspace ingredients, unique per ingredient,
+  // declared unit conversion).
+  lines: z.array(purchaseOrderLineInputSchema).min(1).optional(),
+});
+
+type UpdatePurchaseOrderInput = z.infer<typeof updatePurchaseOrderSchema>;
+
+type UpdatePurchaseOrderProps = UpdatePurchaseOrderInput & {
+  id: string;
+  workspaceId: string;
+  userId: string;
+};
+
+const updatePurchaseOrderResponseSchema = z.object({
+  purchaseOrder: purchaseOrderDetailSchema.nullable(),
+});
+
+type UpdatePurchaseOrderResponse = z.infer<
+  typeof updatePurchaseOrderResponseSchema
+>;
+
 const getPurchaseOrdersFiltersSchema = z.object({
   workspaceId: z.uuid(),
+  status: z.enum(purchaseOrderStatuses).optional(),
+  supplierId: z.uuid().optional(),
+  // Case-insensitive substring match on the supplier's name.
+  supplierName: z.string().min(1).max(100).optional(),
+  // The expected-delivery window (the column is a timestamp; orders with a
+  // null expected_at are excluded when either bound is given).
+  expectedFrom: z.coerce.date().optional(),
+  expectedTo: z.coerce.date().optional(),
+  // limit is capped at 100 and defaults to 50; total is the unpaginated
+  // match count.
+  limit: z.number().int().min(1).max(100).optional(),
+  offset: z.number().int().min(0).optional(),
 });
 
 type GetPurchaseOrdersFilters = z.infer<
@@ -78,6 +117,8 @@ const purchaseOrderSummarySchema = selectPurchaseOrderSchema.extend({
 
 const getPurchaseOrdersResponseSchema = z.object({
   purchaseOrders: z.array(purchaseOrderSummarySchema),
+  // The unpaginated match count, for page math on the client.
+  total: z.number().int().min(0),
 });
 
 type GetPurchaseOrdersResponse = z.infer<typeof getPurchaseOrdersResponseSchema>;
@@ -152,24 +193,65 @@ class PurchaseOrdersService {
   constructor(private readonly db: DBExecutor) {}
 
   /**
-   * Returns the workspace's purchase orders, newest first, with the
-   * supplier names. Lines are not included — the by-id read carries them.
+   * Returns a page of the workspace's purchase orders, newest first, with
+   * the supplier names. Lines are not included — the by-id read carries
+   * them. Filterable by status, supplier (exact id or case-insensitive
+   * name substring), and an expected-delivery window (expectedFrom /
+   * expectedTo); limit/offset paginate (limit capped at 100, default 50)
+   * and total is the unpaginated match count.
    */
   async getPurchaseOrders(
     props: GetPurchaseOrdersProps,
   ): Promise<GetPurchaseOrdersResponse> {
+    const conditions = [eq(purchaseOrders.workspaceId, props.filters.workspaceId)];
+
+    if (props.filters.status) {
+      conditions.push(eq(purchaseOrders.status, props.filters.status));
+    }
+
+    if (props.filters.supplierId) {
+      conditions.push(eq(purchaseOrders.supplierId, props.filters.supplierId));
+    }
+
+    if (props.filters.supplierName) {
+      conditions.push(
+        ilike(suppliers.name, `%${props.filters.supplierName}%`),
+      );
+    }
+
+    if (props.filters.expectedFrom) {
+      conditions.push(
+        gte(purchaseOrders.expectedAt, props.filters.expectedFrom),
+      );
+    }
+
+    if (props.filters.expectedTo) {
+      conditions.push(lte(purchaseOrders.expectedAt, props.filters.expectedTo));
+    }
+
+    const where = and(...conditions);
+
+    const [countRow] = await this.db
+      .select({ total: count() })
+      .from(purchaseOrders)
+      .innerJoin(suppliers, eq(purchaseOrders.supplierId, suppliers.id))
+      .where(where);
+
     const rows = await this.db
       .select({ purchaseOrder: purchaseOrders, supplierName: suppliers.name })
       .from(purchaseOrders)
       .innerJoin(suppliers, eq(purchaseOrders.supplierId, suppliers.id))
-      .where(eq(purchaseOrders.workspaceId, props.filters.workspaceId))
-      .orderBy(desc(purchaseOrders.createdAt));
+      .where(where)
+      .orderBy(desc(purchaseOrders.createdAt))
+      .limit(props.filters.limit ?? 50)
+      .offset(props.filters.offset ?? 0);
 
     return {
       purchaseOrders: rows.map((row) => ({
         ...row.purchaseOrder,
         supplierName: row.supplierName,
       })),
+      total: countRow?.total ?? 0,
     };
   }
 
@@ -236,62 +318,9 @@ class PurchaseOrdersService {
       return { purchaseOrder: null };
     }
 
-    const [supplier] = await this.db
-      .select({ id: suppliers.id, name: suppliers.name })
-      .from(suppliers)
-      .where(
-        and(
-          eq(suppliers.id, props.supplierId),
-          eq(suppliers.workspaceId, props.workspaceId),
-        ),
-      )
-      .limit(1);
+    const supplier = await this.resolveSupplier(props.workspaceId, props.supplierId);
 
-    if (!supplier) {
-      throw new NotFoundError("supplier not found in this workspace");
-    }
-
-    const ingredientIds = props.lines.map((line) => line.ingredientId);
-
-    if (new Set(ingredientIds).size !== ingredientIds.length) {
-      throw new ConflictError(
-        "each ingredient may appear on at most one line of a purchase order",
-      );
-    }
-
-    const ingredientRows = await this.db
-      .select()
-      .from(ingredients)
-      .where(
-        and(
-          eq(ingredients.workspaceId, props.workspaceId),
-          inArray(ingredients.id, ingredientIds),
-        ),
-      );
-    const ingredientsById = new Map(
-      ingredientRows.map((row) => [row.id, row] as const),
-    );
-
-    for (const line of props.lines) {
-      const ingredient = ingredientsById.get(line.ingredientId);
-
-      if (!ingredient) {
-        throw new NotFoundError("ingredient not found in this workspace");
-      }
-
-      const factor = await resolveConversionFactor(
-        this.db,
-        props.workspaceId,
-        line.unit,
-        ingredient.baseUnit,
-      );
-
-      if (factor === null) {
-        throw new ConflictError(
-          `no unit conversion from "${line.unit}" to "${ingredient.baseUnit}" is declared in this workspace`,
-        );
-      }
-    }
+    await this.validateLines(props.workspaceId, props.lines);
 
     const actorLabel = await this.getActorLabel(props.userId);
 
@@ -344,6 +373,185 @@ class PurchaseOrdersService {
     dispatchDomainEvent(event);
 
     return { purchaseOrder: await this.attachLines(purchaseOrder) };
+  }
+
+  /**
+   * Updates a draft purchase order's header fields (supplier, expected
+   * delivery, reference) and/or replaces its lines. Only a draft can be
+   * edited — once sent the supplier holds the document, so any other
+   * status is a conflict (cancel it and create a new order instead).
+   * Provided lines are rewritten wholesale under create's validation.
+   * A no-change request returns the current row without writing an audit
+   * row. A `purchase_order.updated` activity row with the field diff and
+   * an `inventory.purchase_order.updated` event are written on the same
+   * transaction.
+   *
+   * Returns null when the order does not exist in this workspace; raises
+   * ConflictError for a non-draft order, a duplicate line ingredient, or a
+   * missing unit conversion, and NotFoundError for a foreign supplier or
+   * ingredient.
+   */
+  async updatePurchaseOrder(
+    props: UpdatePurchaseOrderProps,
+  ): Promise<UpdatePurchaseOrderResponse> {
+    const { purchaseOrder: existing } = await this.getPurchaseOrderById({
+      id: props.id,
+      workspaceId: props.workspaceId,
+    });
+
+    if (!existing) {
+      return { purchaseOrder: null };
+    }
+
+    if (existing.status !== "draft") {
+      throw new ConflictError(
+        `a ${existing.status} purchase order cannot be edited — only drafts can be updated`,
+      );
+    }
+
+    const values: Partial<typeof purchaseOrders.$inferInsert> = {};
+
+    if (
+      props.supplierId !== undefined &&
+      props.supplierId !== existing.supplierId
+    ) {
+      values.supplierId = props.supplierId;
+    }
+
+    if (
+      props.expectedAt !== undefined &&
+      props.expectedAt?.getTime() !== existing.expectedAt?.getTime()
+    ) {
+      values.expectedAt = props.expectedAt ?? null;
+    }
+
+    if (props.reference !== undefined && props.reference !== existing.reference) {
+      values.reference = props.reference ?? null;
+    }
+
+    const linesChanged =
+      props.lines !== undefined &&
+      this.lineSignature(props.lines) !==
+        this.lineSignature(
+          existing.lines.map((line) => ({
+            ingredientId: line.ingredientId,
+            quantity: line.quantity,
+            unit: line.unit,
+            unitCost: line.unitCost,
+          })),
+        );
+
+    if (Object.keys(values).length === 0 && !linesChanged) {
+      return { purchaseOrder: existing };
+    }
+
+    const supplier = await this.resolveSupplier(
+      props.workspaceId,
+      values.supplierId ?? existing.supplierId,
+    );
+
+    if (linesChanged && props.lines) {
+      await this.validateLines(props.workspaceId, props.lines);
+    }
+
+    const organizationId = await this.getWorkspaceOrganizationId(
+      props.workspaceId,
+    );
+
+    if (!organizationId) {
+      return { purchaseOrder: null };
+    }
+
+    const actorLabel = await this.getActorLabel(props.userId);
+
+    const { purchaseOrder, event } = await this.db.transaction(async (tx) => {
+      let purchaseOrder: typeof purchaseOrders.$inferSelect = existing;
+
+      // Only write when the header changed; a lines-only patch skips it.
+      if (Object.keys(values).length > 0) {
+        const [updated] = await tx
+          .update(purchaseOrders)
+          .set(values)
+          .where(
+            and(
+              eq(purchaseOrders.id, props.id),
+              eq(purchaseOrders.workspaceId, props.workspaceId),
+            ),
+          )
+          .returning();
+
+        if (!updated) {
+          throw new InternalError("purchase order update returned no row");
+        }
+
+        purchaseOrder = updated;
+      }
+
+      if (props.lines) {
+        await tx
+          .delete(purchaseOrderLines)
+          .where(eq(purchaseOrderLines.purchaseOrderId, props.id));
+
+        await tx.insert(purchaseOrderLines).values(
+          props.lines.map((line) => ({
+            purchaseOrderId: purchaseOrder.id,
+            ingredientId: line.ingredientId,
+            quantity: line.quantity,
+            unit: line.unit,
+            unitCost: line.unitCost,
+          })),
+        );
+      }
+
+      await new ActivityLogger(tx).recordChange(purchaseOrderActivity, {
+        organizationId,
+        workspaceId: props.workspaceId,
+        actor: { userId: props.userId, label: actorLabel },
+        action: "updated",
+        entityId: purchaseOrder.id,
+        before: existing,
+        after: purchaseOrder,
+        summary: `${actorLabel} updated purchase order for supplier "${supplier.name}"${
+          props.lines ? ` (${props.lines.length} lines)` : ""
+        }`,
+      });
+
+      const event = await new EventLogger(tx).record({
+        organizationId,
+        workspaceId: props.workspaceId,
+        type: "inventory.purchase_order.updated",
+        payload: { purchaseOrderId: purchaseOrder.id },
+        actorUserId: props.userId,
+      });
+
+      return { purchaseOrder, event };
+    });
+
+    dispatchDomainEvent(event);
+
+    return { purchaseOrder: await this.attachLines(purchaseOrder) };
+  }
+
+  /**
+   * A content signature for the replace-lines no-change check: the same
+   * ingredient/quantity/unit/cost set (order-insensitive) counts as
+   * unchanged, so a redundant lines patch writes no audit row.
+   */
+  private lineSignature(
+    lines: Array<{
+      ingredientId: string;
+      quantity: number;
+      unit: string;
+      unitCost: number;
+    }>,
+  ) {
+    return lines
+      .map(
+        (line) =>
+          `${line.ingredientId}|${line.quantity}|${line.unit}|${line.unitCost}`,
+      )
+      .sort()
+      .join("\n");
   }
 
   /**
@@ -694,6 +902,92 @@ class PurchaseOrdersService {
   }
 
   /**
+   * Resolves the order's supplier scoped to the workspace. Raises
+   * NotFoundError for a foreign or unknown supplier.
+   */
+  private async resolveSupplier(workspaceId: string, supplierId: string) {
+    const [supplier] = await this.db
+      .select({ id: suppliers.id, name: suppliers.name })
+      .from(suppliers)
+      .where(
+        and(
+          eq(suppliers.id, supplierId),
+          eq(suppliers.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+
+    if (!supplier) {
+      throw new NotFoundError("supplier not found in this workspace");
+    }
+
+    return supplier;
+  }
+
+  /**
+   * The shared line validation (used by create and update): each
+   * ingredient must belong to the workspace, may appear on at most one
+   * line, and each line's unit must have an explicit conversion to the
+   * ingredient's base unit (validated now so the receive flow can never
+   * fail on a missing pair).
+   */
+  private async validateLines(
+    workspaceId: string,
+    lines: Array<{
+      ingredientId: string;
+      quantity: number;
+      unit: string;
+      unitCost: number;
+    }>,
+  ) {
+    const ingredientIds = lines.map((line) => line.ingredientId);
+
+    if (ingredientIds.length === 0) {
+      return;
+    }
+
+    if (new Set(ingredientIds).size !== ingredientIds.length) {
+      throw new ConflictError(
+        "each ingredient may appear on at most one line of a purchase order",
+      );
+    }
+
+    const ingredientRows = await this.db
+      .select()
+      .from(ingredients)
+      .where(
+        and(
+          eq(ingredients.workspaceId, workspaceId),
+          inArray(ingredients.id, ingredientIds),
+        ),
+      );
+    const ingredientsById = new Map(
+      ingredientRows.map((row) => [row.id, row] as const),
+    );
+
+    for (const line of lines) {
+      const ingredient = ingredientsById.get(line.ingredientId);
+
+      if (!ingredient) {
+        throw new NotFoundError("ingredient not found in this workspace");
+      }
+
+      const factor = await resolveConversionFactor(
+        this.db,
+        workspaceId,
+        line.unit,
+        ingredient.baseUnit,
+      );
+
+      if (factor === null) {
+        throw new ConflictError(
+          `no unit conversion from "${line.unit}" to "${ingredient.baseUnit}" is declared in this workspace`,
+        );
+      }
+    }
+  }
+
+  /**
    * Loads ingredients by id scoped to the workspace (used by the receive
    * flow's base-unit resolution).
    */
@@ -756,6 +1050,9 @@ export type {
   TransitionProps,
   TransitionResponse,
   PurchaseOrderDetail,
+  UpdatePurchaseOrderInput,
+  UpdatePurchaseOrderProps,
+  UpdatePurchaseOrderResponse,
 };
 export {
   createPurchaseOrderSchema,
@@ -766,5 +1063,7 @@ export {
   receivePurchaseOrderSchema,
   receivePurchaseOrderResponseSchema,
   transitionResponseSchema,
+  updatePurchaseOrderSchema,
+  updatePurchaseOrderResponseSchema,
   PurchaseOrdersService,
 };

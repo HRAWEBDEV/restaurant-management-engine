@@ -429,12 +429,12 @@ type SupplierActivityAction = (typeof supplierActivity)["actions"][number];
 
 /**
  * Audit definition for purchase orders. The actions are the lifecycle
- * transitions themselves (status is in the diff too, so the feed shows
- * both the verb and the exact state change).
+ * transitions plus the draft edit (`updated`; status is in the diff too,
+ * so the feed shows both the verb and the exact state change).
  */
 const purchaseOrderActivity = defineActivity<PurchaseOrder>()({
   entityType: "purchase_order",
-  actions: ["created", "sent", "received", "closed", "cancelled"],
+  actions: ["created", "updated", "sent", "received", "closed", "cancelled"],
   diff: ["supplierId", "status", "expectedAt", "reference"],
   summarize: ({ action, actor }) => {
     return `${actor} ${action} purchase order`;

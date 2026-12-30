@@ -66,7 +66,7 @@ Mounted after the tenant middlewares; workspace via header.
 | GET/POST | `/workspace/inventory/recipes` (per item) · GET/PATCH `/{recipeId}` | creates a new version; `?version=` history read |
 | PUT | `/workspace/inventory/modifiers/{modifierId}/ingredients` | modifier depletion links |
 | GET/POST | `/workspace/inventory/suppliers` · PATCH `/{supplierId}` | |
-| GET/POST | `/workspace/inventory/purchase-orders` · GET `/{id}` · POST `/{id}/send` `/receive` `/close` `/cancel` | receive body carries per-line received quantities |
+| GET/POST | `/workspace/inventory/purchase-orders` · GET/PATCH `/{id}` · POST `/{id}/send` `/receive` `/close` `/cancel` | receive body carries per-line received quantities; PATCH edits a draft only (header fields and/or replaced lines) |
 | GET | `/workspace/inventory/stock` | on-hand projection per ingredient (+ `?belowPar=true`) |
 | GET/POST | `/workspace/inventory/counts` · POST `/{id}/complete` | complete body = counted lines; writes adjustments |
 | POST | `/workspace/inventory/waste` | `{ ingredientId, quantity, unit, reason }` → `waste` movement |

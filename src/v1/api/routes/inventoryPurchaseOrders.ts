@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { StatusCodes } from "http-status-codes";
 import { db } from "../../../db/connect";
+import { purchaseOrderStatuses } from "../../../db/schemas/purchaseOrders";
 import {
   createPurchaseOrderResponseSchema,
   createPurchaseOrderSchema,
@@ -10,6 +11,8 @@ import {
   receivePurchaseOrderResponseSchema,
   receivePurchaseOrderSchema,
   transitionResponseSchema,
+  updatePurchaseOrderResponseSchema,
+  updatePurchaseOrderSchema,
 } from "../../../services/purchaseOrdersService";
 import { type AuthContext, getContextUser } from "../../../utils/AuthContext";
 import { requireLevelPermissions } from "../../../middlewares/requireLevelPermissions";
@@ -21,13 +24,27 @@ import { errorResponseSchema } from "../../utils/apiErrorResponse";
 /**
  * Purchase order routes — the supplier-order lifecycle. Creation is
  * guarded by inventory:purchase:create, every transition (send / receive /
- * close / cancel) by inventory:purchase:update, at organizationWorkspace
- * level, mirroring the catalog mounts. Receiving writes ledger movements,
- * so it is the operationally sensitive one.
+ * close / cancel) and the draft edit by inventory:purchase:update, at
+ * organizationWorkspace level, mirroring the catalog mounts. Receiving
+ * writes ledger movements, so it is the operationally sensitive one.
  */
 const inventoryPurchaseOrdersRoutes = new OpenAPIHono<{
   Variables: AuthContext;
 }>();
+
+const getPurchaseOrdersQuerySchema = z.object({
+  status: z.enum(purchaseOrderStatuses).optional(),
+  supplierId: z.uuid().optional(),
+  // Case-insensitive substring match on the supplier's name.
+  supplierName: z.string().min(1).max(100).optional(),
+  // The expected-delivery window (orders with a null expected_at are
+  // excluded when either bound is given).
+  expectedFrom: z.coerce.date().optional(),
+  expectedTo: z.coerce.date().optional(),
+  // limit is capped at 100 and defaults to 50.
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
 
 const getPurchaseOrdersRoute = createRoute({
   operationId: "getPurchaseOrders",
@@ -42,16 +59,25 @@ const getPurchaseOrdersRoute = createRoute({
   tags: ["inventory"],
   summary: "List the active workspace's purchase orders",
   description:
-    "Returns the workspace's purchase orders, newest first, with their supplier names. Lines are not included — the by-id read carries them. Requires membership of the workspace's organization and inventory:read.",
+    "Returns a page of the workspace's purchase orders, newest first, with their supplier names (total is the unpaginated match count; limit is capped at 100 and defaults to 50). Optionally narrowed by status, supplier (exact supplierId, or a case-insensitive supplierName substring), and an expected-delivery window (expectedFrom / expectedTo). Lines are not included — the by-id read carries them. Requires membership of the workspace's organization and inventory:read.",
   request: {
     headers: tenantHeadersSchema,
+    query: getPurchaseOrdersQuerySchema,
   },
   responses: {
     200: {
-      description: "The workspace's purchase orders, newest first",
+      description: "The workspace's purchase orders, newest first, with the total",
       content: {
         "application/json": {
           schema: getPurchaseOrdersResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input (an out-of-range limit/offset or a malformed filter)",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
         },
       },
     },
@@ -212,6 +238,89 @@ const getPurchaseOrderRoute = createRoute({
     404: {
       description:
         "No purchase order with that id in the x-workspace-id workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+  },
+});
+
+const updatePurchaseOrderRoute = createRoute({
+  operationId: "updatePurchaseOrder",
+  method: "patch",
+  path: "/workspace/inventory/purchase-orders/{purchaseOrderId}",
+  middleware: [
+    requireLevelPermissions({
+      level: "organizationWorkspace",
+      permission: "inventory:purchase:update",
+    }),
+  ],
+  tags: ["inventory"],
+  summary: "Update a draft purchase order",
+  description:
+    "Edits a draft purchase order: the supplier, expectedAt, and reference header fields, and optionally the lines (when lines is present they are replaced wholesale, under the same validation as creation — workspace ingredients, at most one line per ingredient, declared unit conversion). Only a draft can be edited — once sent the supplier holds the document, so any other status is rejected as a conflict (cancel it and create a new order instead). A no-change request returns the current row without writing anything. A purchase_order.updated audit row and an inventory.purchase_order.updated event are written on the same transaction. Requires inventory:purchase:update.",
+  request: {
+    headers: tenantHeadersSchema,
+    params: z.object({
+      purchaseOrderId: z.uuid(),
+    }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: updatePurchaseOrderSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "The updated purchase order with its lines (or the unchanged current row)",
+      content: {
+        "application/json": {
+          schema: updatePurchaseOrderResponseSchema,
+        },
+      },
+    },
+    400: {
+      description: "Invalid input",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    401: {
+      description: "Not signed in",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    403: {
+      description:
+        "Missing or invalid tenant headers, not a member of the organization/workspace, or the caller's roles do not grant inventory:purchase:update",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    404: {
+      description:
+        "No purchase order with that id in the x-workspace-id workspace, or the supplier/an ingredient is unknown in this workspace",
+      content: {
+        "application/json": {
+          schema: errorResponseSchema,
+        },
+      },
+    },
+    409: {
+      description:
+        "The order is not a draft (only drafts can be edited), a duplicate line ingredient, or a line unit without a declared conversion to the ingredient's base unit",
       content: {
         "application/json": {
           schema: errorResponseSchema,
@@ -527,10 +636,11 @@ const cancelPurchaseOrderRoute = createRoute({
 });
 
 inventoryPurchaseOrdersRoutes.openapi(getPurchaseOrdersRoute, async (c) => {
+  const filters = c.req.valid("query");
   const { workspaceId } = requireWorkspaceContext(c);
 
   const result = await new PurchaseOrdersService(db).getPurchaseOrders({
-    filters: { workspaceId },
+    filters: { ...filters, workspaceId },
   });
 
   return c.json(result, StatusCodes.OK);
@@ -573,6 +683,30 @@ inventoryPurchaseOrdersRoutes.openapi(getPurchaseOrderRoute, async (c) => {
 
   return c.json(result, StatusCodes.OK);
 });
+
+inventoryPurchaseOrdersRoutes.openapi(
+  updatePurchaseOrderRoute,
+  async (c) => {
+    const { purchaseOrderId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const { workspaceId } = requireWorkspaceContext(c);
+    const user = getContextUser(c);
+
+    const result = await new PurchaseOrdersService(db).updatePurchaseOrder({
+      ...body,
+      id: purchaseOrderId,
+      workspaceId,
+      // Always from the session; never from the request body.
+      userId: user.id,
+    });
+
+    if (!result.purchaseOrder) {
+      throw new NotFoundError("purchase order not found in this workspace");
+    }
+
+    return c.json(result, StatusCodes.OK);
+  },
+);
 
 inventoryPurchaseOrdersRoutes.openapi(sendPurchaseOrderRoute, async (c) => {
   const { purchaseOrderId } = c.req.valid("param");
